@@ -1,0 +1,15 @@
+# configuración y caché locales (llevan la clave privada y miniaturas de las fotos)
+config.json
+data/
+
+# compilación y binarios (el .exe se publica en Releases)
+src-tauri/target/
+src-tauri/gen/
+dist/
+*.exe
+*.lnk
+
+# varios
+node_modules/
+.playwright-mcp/
+*.stackdump

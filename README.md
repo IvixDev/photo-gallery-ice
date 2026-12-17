@@ -1,0 +1,190 @@
+<div align="center">
+
+<img src="public/icon.svg" width="96" alt="Galería de Fotos icon">
+
+# Galería de Fotos
+
+**A self-hosted, Google Photos–style gallery for the photos and videos that live on your own PC.**
+Browse them on the desktop, and from your phone or any other device at home over your Wi-Fi.
+No cloud, no uploads, no accounts.
+
+[**⬇ Download for Windows**](https://github.com/IvixDev/photo-gallery-ice/releases/latest) · [Features](#features) · [Install](#install) · [How it works](#how-it-works) · [Build from source](#build-from-source)
+
+<img src="docs/timeline.png" alt="Timeline grouped by year, month and day, with the year/month index on the right">
+
+</div>
+
+> The interface is in Spanish. The screenshots use computer-generated sample images.
+
+## Why
+
+I keep years of photos and videos on a local drive, and I wanted the Google Photos experience
+(a fast timeline, albums, a good viewer and phone access) **without** sending everything to the cloud.
+Galería de Fotos points at a folder on your PC, shows everything in it as a timeline, and serves
+it on your home network so you can open it from your phone's browser by scanning a QR code.
+
+It started as an Electron + Node.js app and was rewritten in **Rust** with **Tauri**: the app is
+now a single ~15 MB executable (instead of ~460 MB of `node_modules`), and scanning a library of
+~23,000 files went from ~850 ms to ~130 ms.
+
+## Features
+
+- **Timeline by year, month and day**, newest first, with a draggable year bar and a collapsible
+  **year → month index** to jump anywhere.
+- **Categories (albums)**: event folders such as `07 - Trip to Rome (July)` and separate collections
+  appear as albums with their dates, and stay out of the main timeline. Private albums can be **hidden**
+  in a collapsed section (`hiddenCategories` in `config.json`).
+- **Move photos between categories**, create a new category from a selection, or take photos out
+  of a category back to the timeline. Files are really moved on disk, and every move can be undone.
+- **Viewer** for photos and videos: videos fit the window, keyboard and swipe navigation, an info panel,
+  and EXIF orientation is respected.
+- **Filter**: all / photos only / videos only.
+- **Your own trash**: deleting moves files to a `Papelera` folder inside your library, keeping their
+  folder structure. Nothing is ever permanently deleted, and **Restore** puts files back where they were.
+- **Phone and other devices**: a QR code (or a copyable link) with a private key opens the gallery on
+  any device on the same network. Phones get lightweight 2048 px versions of the photos.
+- **Fast with big libraries**: a virtualized grid, thumbnails generated in the background and cached on disk,
+  and HTTP range requests for video streaming.
+- **Selection** with long-press, <kbd>Ctrl</kbd>/<kbd>Shift</kbd>+click, or a whole day or month at once.
+- Runs in the **system tray**: closing the window keeps the server running for your phone.
+
+<table>
+  <tr>
+    <td width="62%"><img src="docs/categories.png" alt="Categories view"></td>
+    <td><img src="docs/mobile.png" alt="Timeline on a phone"></td>
+    <td><img src="docs/mobile-index.png" alt="Year/month index on a phone"></td>
+  </tr>
+</table>
+
+<img src="docs/viewer.png" alt="Photo viewer">
+
+## Install
+
+Requires **Windows 10 or 11** (64-bit). The WebView2 runtime it uses comes with Windows.
+
+1. Download **`Galeria-de-Fotos.exe`** from the [latest release](https://github.com/IvixDev/photo-gallery-ice/releases/latest).
+   You can put it in any folder; it doesn't need to be installed.
+2. Run it. The app isn't code-signed, so Windows SmartScreen may warn you: click **More info → Run anyway**.
+3. On the welcome screen, click **Elegir carpeta** (choose folder) and pick the folder with your photos and videos.
+   The app only reads it: nothing is copied or uploaded.
+4. If Windows Firewall asks, **allow access** so other devices at home can connect.
+
+**Optional, for video thumbnails:** install [FFmpeg](https://ffmpeg.org/download.html), for example with
+`winget install Gyan.FFmpeg`, or put `ffmpeg.exe` next to `Galeria-de-Fotos.exe`. Without it, videos still play;
+they just show a plain tile instead of a preview frame.
+
+### Open it on your phone or another PC
+
+1. In the app, click **Ver en otro dispositivo** (view on another device) in the sidebar.
+2. On a **phone**, scan the QR code with the camera. On **another PC**, click **Copiar enlace** (copy link)
+   and open the link in its browser.
+3. That's it: the device stays authorized, so next time just open `http://<your-pc-ip>:3737`.
+
+Both devices must be on the same network, and the app must be running on the PC (it can sit in the tray).
+
+### Change folder or quit
+
+- **Cambiar carpeta** (change folder) in the sidebar picks a different library.
+- Closing the window hides it to the tray. To quit completely, right-click the tray icon → **Salir** (quit).
+
+## How it works
+
+### Folder layout
+
+Any folder works, but the app understands this common layout (the one it was built for):
+
+```
+My Photos\
+├── 2024\                              ← year folders
+│   ├── 03 - Marzo\                    ← month folders → timeline
+│   ├── 07 - Trip to Rome (Julio)\     ← "MM - Name (Month)" → event category
+│   └── Sin fecha\                     ← undated → end of that year
+├── Favourites\                        ← a top-level folder that isn't a year → collection
+├── IMG_20240409_194716.jpg            ← loose files → timeline, by date
+└── Papelera\                          ← the app's trash (created when needed)
+```
+
+- **Timeline:** everything in year/month folders and loose files in the root.
+- **Categories:** event folders inside a year, and top-level folders that aren't a year.
+- **No year folders?** If the timeline would be empty (for example, a `Pictures` folder with only
+  subfolders), every photo is shown in the timeline by date, and the folders still appear as categories.
+- **Dates** come from the file name when it contains one (`2024-04-09 19.47.16`, `IMG_20240409_194716`,
+  `PXL_…`, `20240409_194716`, WhatsApp `IMG-20240409-WA0001`…). Otherwise the file's modified date is used.
+- Month names in folders are read in Spanish (`01 - Enero` … `12 - Diciembre`).
+
+### Architecture
+
+```
+┌──────────────── Galeria-de-Fotos.exe (Rust) ────────────────┐
+│  Tauri 2 window (WebView2) ──▶ http://127.0.0.1:3737        │
+│                                                             │
+│  axum HTTP server (0.0.0.0:3737) ◀── phone / other PCs      │
+│   ├─ /api/*        library, categories, trash, move, setup  │
+│   ├─ /thumb/:id    thumbnails (generated & cached on disk)  │
+│   ├─ /view/:id     2048 px previews for remote devices      │
+│   ├─ /media/:id    originals, with Range support for video  │
+│   └─ /*            the web UI, embedded in the executable   │
+└─────────────────────────────────────────────────────────────┘
+```
+
+- **Backend:** Rust, [Tauri 2](https://tauri.app/) (window, tray, single instance),
+  [axum](https://github.com/tokio-rs/axum) + [tokio](https://tokio.rs/) (HTTP server),
+  `tower-http` (static files with range requests, gzip).
+- **Images:** `jpeg-decoder` (fast DCT-scaled JPEG decoding for thumbnails), `image`,
+  `kamadak-exif` (orientation). Video frames come from FFmpeg.
+- **Frontend:** plain HTML, CSS and JavaScript with no framework or build step. It includes a virtualized grid
+  (IntersectionObserver + fixed-size chunks), hash routing and touch gestures. It's embedded in the binary with `rust-embed`.
+- **Other:** `qrcode` (SVG QR codes), `if-addrs` (LAN addresses), `rfd` (native folder picker).
+
+### Security & privacy
+
+- Nothing leaves your network, and there are no accounts, telemetry or cloud.
+- The PC itself always has access. Other devices need the private key in the QR code or link,
+  which is then kept in an HTTP-only cookie. To revoke all devices, delete `token` from `config.json` and restart.
+- Remote devices can browse, move and send photos to the trash, but they can't change the library folder,
+  open files on the PC, or see the QR code.
+- Files are never permanently deleted by the app.
+
+### Configuration
+
+`config.json` is created automatically: next to the executable if one is already there (portable mode),
+otherwise in `%LOCALAPPDATA%\GaleriaDeFotos\`. Thumbnails are cached in a `data` folder next to it.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `libraryRoot` | *(chosen on first run)* | Folder with your photos and videos |
+| `port` | `3737` | Port of the local server; the next free one is used if it's busy |
+| `trashFolderName` | `Papelera` | Name of the trash folder inside the library |
+| `hiddenCategories` | `[]` | Category names shown only in the collapsed "Ocultas" (hidden) section |
+| `token` | *(random)* | Private key for other devices |
+| `dataDir` | `data` next to the config | Where thumbnails and previews are cached |
+
+## Build from source
+
+You need [Rust](https://rustup.rs/) (MSVC toolchain) and the
+[Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/).
+
+```powershell
+git clone https://github.com/IvixDev/photo-gallery-ice.git
+cd photo-gallery-ice\src-tauri
+cargo build --release
+# → target\release\galeria.exe
+```
+
+For development without a window: `galeria.exe --servidor` runs only the server, and you open
+http://127.0.0.1:3737 in a browser. The `GALERIA_CONFIG` environment variable points the app at a different
+`config.json`, which is handy for test libraries.
+
+```
+public/          web UI (index.html, styles.css, app.js)
+src-tauri/src/
+  main.rs        window, tray, startup
+  server.rs      HTTP API, access control, static files
+  library.rs     scanning, timeline/categories, trash, moving files
+  thumbs.rs      thumbnail & preview generation (worker threads, cache)
+  config.rs      config.json handling
+```
+
+## License
+
+[MIT](LICENSE) © IvixDev
