@@ -1,8 +1,9 @@
 'use strict';
-/* Galería: cronología, categorías, visor y papelera. */
+/* Galería de Fotos: timeline, categories, viewer and trash. */
 
 const $ = (s, el = document) => el.querySelector(s);
-const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto',
+// visible month names
+const MONTHS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto',
   'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const nf = new Intl.NumberFormat('es-ES');
 const fmtLong = new Intl.DateTimeFormat('es-ES', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
@@ -42,12 +43,12 @@ const api = {
   },
 };
 
-const state = { lib: null, local: false, view: 'fotos', grids: {}, grid: null, catId: null, filter: 'all', hiddenOpen: false };
-// la versión cambia cuando cambia el tipo de miniatura, para no usar las antiguas guardadas en caché
+const state = { lib: null, local: false, view: 'photos', grids: {}, grid: null, catId: null, filter: 'all', hiddenOpen: false };
+// the version changes when the kind of thumbnail changes, so cached old ones are not used
 const thumbUrl = (id) => '/thumb/' + id + '?v=2';
 const isTouch = matchMedia('(pointer: coarse)').matches;
 
-/* ================================================================ Grid virtualizada */
+/* ================================================================ Virtualized grid */
 const CHUNK_ROWS = 8;
 
 class Grid {
@@ -100,19 +101,19 @@ class Grid {
     this.render(keepScroll);
   }
 
-  // Vuelve a montar la lista con el filtro actual (Todo / Fotos / Vídeos)
+  // Rebuilds the list with the current filter (all / photos / videos)
   refilter() { if (this.raw) this.render(true); }
 
   render(keepScroll) {
-    // arriba del todo se queda arriba (para no perder el título del año)
+    // at the very top it stays at the top (so the year title is not lost)
     const anchor = keepScroll && this.width && this.scroller.scrollTop > 8 ? this.anchor() : null;
     const f = state.filter;
     const keep = f === 'video' ? (it) => it[1] : (it) => !it[1];
     const sections = this.raw
       .map((s) => ({ ...s, items: f === 'all' ? s.items : s.items.filter(keep) }))
       .filter((s) => s.items.length);
-    // Cada sección es un día; los días se agrupan en meses (con su título y su círculo
-    // para seleccionar el mes entero) y, en la cronología, en años.
+    // Each section is a day; days are grouped into months (with a title and a circle to
+    // select the whole month) and, in the timeline, into years.
     const months = [];
     let prevY = null, prevM = null;
     sections.forEach((s, si) => {
@@ -208,7 +209,7 @@ class Grid {
       frag.append(sec);
     });
     this.content.append(frag);
-    // top: donde empieza el día; at: donde empiezan sus títulos (año / mes) para saber qué se está viendo
+    // top: where the day starts; at: where its titles (year / month) start, to tell what is on screen
     for (const s of this.sections) { s.top = s.el.offsetTop; s.at = (s.yearEl || s.monthEl || s.el).offsetTop; }
     this.content.querySelectorAll('.g-chunk').forEach((c) => this.io.observe(c));
     this.updateChecks();
@@ -216,7 +217,7 @@ class Grid {
     if (anchor) {
       let idx = this.index.get(anchor.id);
       if (idx == null) {
-        // el elemento ya no está (borrado o filtrado): ir a la misma fecha
+        // the item is gone (deleted or filtered out): go to the same date
         idx = this.flat.findIndex((it) => it[2] <= anchor.taken);
         if (idx < 0) idx = this.flat.length - 1;
         anchor.delta = 0;
@@ -226,7 +227,7 @@ class Grid {
     this.scrub?.build();
   }
 
-  /** Lleva la vista al principio de una sección (con su título de año, si lo tiene). */
+  /** Scrolls to the start of a section (including its year title, if it has one). */
   scrollToSection(s) {
     this.scroller.scrollTop = (s.yearEl || s.monthEl || s.el).offsetTop;
     this.scrub?.update(true);
@@ -393,7 +394,7 @@ class Grid {
   emitSel() { if (state.grid === this) updateSelectionBar(); }
 }
 
-/* ================================================================ Barra de años */
+/* ================================================================ Year bar */
 class Scrubber {
   constructor(grid) {
     this.g = grid;
@@ -480,10 +481,10 @@ class Scrubber {
   }
 }
 
-/* ================================================================ Secciones */
+/* ================================================================ Sections */
 const fmtDayHead = new Intl.DateTimeFormat('es-ES', { weekday: 'short', day: 'numeric', month: 'short' });
 
-/** Parte los elementos de un mes (ya ordenados) en un grupo por día, como Google Fotos. */
+/** Splits a month's items (already sorted) into one group per day, like Google Photos. */
 function daySections(items, base) {
   const out = [];
   let cur = null;
@@ -502,9 +503,9 @@ function daySections(items, base) {
 function timelineSections(lib) {
   const out = [];
   for (const g of lib.timeline) {
-    const monthTitle = g.month ? MESES[g.month - 1] : 'Sin fecha';
+    const monthTitle = g.month ? MONTHS[g.month - 1] : 'Sin fecha';
     const base = { year: g.year, month: g.month, monthKey: g.key, monthTitle, label: `${monthTitle} ${g.year}` };
-    // "Sin fecha" no se parte en días: sus fechas no son fiables
+    // undated items are not split into days: their dates are not reliable
     if (!g.month) out.push({ ...base, key: g.key, title: '', noHead: true, items: g.items });
     else out.push(...daySections(g.items, base));
   }
@@ -519,7 +520,7 @@ function categorySections(items) {
     const y = d.getFullYear(), m = d.getMonth();
     let j = i;
     while (j < items.length) { const e = new Date(items[j][2]); if (e.getFullYear() !== y || e.getMonth() !== m) break; j++; }
-    const title = `${MESES[m]} ${y}`;
+    const title = `${MONTHS[m]} ${y}`;
     out.push(...daySections(items.slice(i, j), { year: y, month: m + 1, monthKey: `${y}-${m + 1}`, monthTitle: title, label: title }));
     i = j;
   }
@@ -541,13 +542,13 @@ function trashSections(items) {
   return groups;
 }
 
-/* ================================================================ Vistas */
+/* ================================================================ Views */
 function openViewer(grid, i) { viewer.open(grid, i); }
 
 function ensureGrids() {
-  if (state.grids.fotos) return;
-  state.grids.fotos = new Grid($('#view-fotos'), { scrubber: true, yearHeaders: true, onOpen: openViewer });
-  state.grids.categoria = new Grid($('#view-categoria'), { scrubber: true, onOpen: openViewer });
+  if (state.grids.photos) return;
+  state.grids.photos = new Grid($('#view-photos'), { scrubber: true, yearHeaders: true, onOpen: openViewer });
+  state.grids.category = new Grid($('#view-category'), { scrubber: true, onOpen: openViewer });
   const note = el('div', 'g-note');
   note.append(icon('info'));
   const txt = el('div');
@@ -555,14 +556,14 @@ function ensureGrids() {
   note.append(txt);
   const empty = el('div', 'g-empty');
   empty.append(icon('trash'), el('p', '', 'La papelera está vacía'));
-  state.grids.papelera = new Grid($('#view-papelera'), { scrubber: false, onOpen: openViewer, note, empty, trash: true });
+  state.grids.trash = new Grid($('#view-trash'), { scrubber: false, onOpen: openViewer, note, empty, trash: true });
 }
 
 async function loadLibrary() {
   const lib = await api.get('/api/library');
   state.local = lib.local;
   document.body.classList.toggle('is-local', lib.local);
-  // Primera vez (o la carpeta ya no existe): pantalla para elegir la carpeta
+  // First run (or the folder is gone): screen to choose the folder
   document.body.classList.toggle('setup', !!lib.setup);
   $('#welcome').hidden = !lib.setup;
   if (lib.setup) {
@@ -577,7 +578,7 @@ async function loadLibrary() {
   $('#lib-root').textContent = lib.root || '';
   $('#lib-root').title = lib.root || '';
   ensureGrids();
-  state.grids.fotos.setData(timelineSections(lib), { keepScroll: true });
+  state.grids.photos.setData(timelineSections(lib), { keepScroll: true });
   renderCategories(lib);
   $('#trash-count').textContent = lib.trashCount ? nf.format(lib.trashCount) : '';
   const vids = lib.timeline.reduce((n, g) => n + g.items.filter((i) => i[1]).length, 0);
@@ -588,7 +589,7 @@ async function loadLibrary() {
   return true;
 }
 
-/** Elegir la carpeta de las fotos (abre el selector de carpetas de Windows en el PC). */
+/** Choose the library folder (opens the Windows folder picker on the PC). */
 async function chooseFolder() {
   try {
     const r = await api.post('/api/setup/folder', {});
@@ -610,8 +611,8 @@ function renderCategories(lib) {
   const visible = lib.categories.filter((c) => !c.hidden);
   const hidden = lib.categories.filter((c) => c.hidden);
   const groups = [
-    ['Colecciones', visible.filter((c) => c.kind === 'coleccion'), 'big'],
-    ['Eventos y viajes', visible.filter((c) => c.kind === 'evento'), ''],
+    ['Colecciones', visible.filter((c) => c.kind === 'collection'), 'big'],
+    ['Eventos y viajes', visible.filter((c) => c.kind === 'event'), ''],
   ];
   for (const [title, list, cls] of groups) {
     if (!list.length) continue;
@@ -619,7 +620,7 @@ function renderCategories(lib) {
     root.append(catGrid(list, cls));
   }
   if (hidden.length) {
-    // Plegada por defecto: no se cargan ni las portadas hasta desplegarla
+    // Collapsed by default: not even the covers load until it is opened
     const box = el('div', 'cat-hidden' + (state.hiddenOpen ? ' open' : ''));
     const btn = el('button', 'cat-toggle');
     btn.append(icon('next'), el('span', '', 'Ocultas'), el('em', '', String(hidden.length)));
@@ -654,14 +655,14 @@ function catGrid(list, cls) {
 async function loadCategory(id, keepScroll = false) {
   const c = await api.get('/api/category/' + id);
   state.cat = c;
-  state.grids.categoria.setData(categorySections(c.items), { keepScroll });
+  state.grids.category.setData(categorySections(c.items), { keepScroll });
   updateTitle();
 }
 
 async function loadTrash(keepScroll = false) {
   const t = await api.get('/api/trash');
   state.trashFolder = t.folder;
-  state.grids.papelera.setData(trashSections(t.items), { keepScroll });
+  state.grids.trash.setData(trashSections(t.items), { keepScroll });
   $('#trash-count').textContent = t.items.length ? nf.format(t.items.length) : '';
   state.trashCount = t.items.length;
   updateTitle();
@@ -671,24 +672,24 @@ function updateTitle() {
   const v = state.view;
   let title = 'Fotos y vídeos', sub = '';
   const shown = (g) => { const n = g ? g.flat.length : 0; return state.filter === 'video' ? plural(n, 'vídeo', 'vídeos') : state.filter === 'image' ? plural(n, 'foto', 'fotos') : plural(n, 'elemento', 'elementos'); };
-  if (v === 'fotos' && state.lib) sub = shown(state.grids.fotos);
-  if (v === 'categorias') { title = 'Categorías'; sub = state.lib ? plural(state.lib.categories.length, 'categoría', 'categorías') : ''; }
-  if (v === 'categoria' && state.cat) { title = state.cat.name; sub = [state.cat.note, shown(state.grids.categoria)].filter(Boolean).join(' · '); }
-  if (v === 'papelera') { title = 'Papelera'; sub = state.trashCount ? shown(state.grids.papelera) : ''; }
+  if (v === 'photos' && state.lib) sub = shown(state.grids.photos);
+  if (v === 'categories') { title = 'Categorías'; sub = state.lib ? plural(state.lib.categories.length, 'categoría', 'categorías') : ''; }
+  if (v === 'category' && state.cat) { title = state.cat.name; sub = [state.cat.note, shown(state.grids.category)].filter(Boolean).join(' · '); }
+  if (v === 'trash') { title = 'Papelera'; sub = state.trashCount ? shown(state.grids.trash) : ''; }
   $('#view-title').textContent = title;
   $('#view-sub').textContent = sub;
-  $('#btn-back').hidden = v !== 'categoria';
-  $('#btn-open-trash').hidden = v !== 'papelera';
-  $('#filter').hidden = v === 'categorias';
+  $('#btn-back').hidden = v !== 'category';
+  $('#btn-open-trash').hidden = v !== 'trash';
+  $('#filter').hidden = v === 'categories';
   index.refresh();
-  document.title = v === 'fotos' ? 'Galería de Fotos' : `${title} · Galería de Fotos`;
+  document.title = v === 'photos' ? 'Galería de Fotos' : `${title} · Galería de Fotos`;
 }
 
 function showView(name) {
   if (state.grid) state.grid.clearSel();
   state.view = name;
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
-  const nav = name === 'categoria' ? 'categorias' : name;
+  const nav = name === 'category' ? 'categories' : name;
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === nav));
   document.body.className = document.body.className.replace(/\bview-\S+/g, '').trim() + ' view-' + name;
   state.grid = state.grids[name] || null;
@@ -696,20 +697,21 @@ function showView(name) {
   updateSelectionBar();
 }
 
+/** The URL hash stays in Spanish because it is visible: #/fotos, #/categorias, #/categoria/<id>, #/papelera. */
 async function route() {
   const parts = (location.hash || '#/fotos').slice(2).split('/');
   try {
     if (parts[0] === 'categoria' && parts[1]) {
-      if (state.catId !== parts[1]) { state.cat = null; state.grids.categoria.setData([]); }
-      showView('categoria');
+      if (state.catId !== parts[1]) { state.cat = null; state.grids.category.setData([]); }
+      showView('category');
       if (state.catId !== parts[1]) { state.catId = parts[1]; await loadCategory(parts[1]); }
-    } else if (parts[0] === 'categorias') showView('categorias');
-    else if (parts[0] === 'papelera') { showView('papelera'); await loadTrash(); }
-    else showView('fotos');
+    } else if (parts[0] === 'categorias') showView('categories');
+    else if (parts[0] === 'papelera') { showView('trash'); await loadTrash(); }
+    else showView('photos');
   } catch (e) { toast('No se ha podido cargar: ' + e.message); }
 }
 
-/* ================================================================ Selección y papelera */
+/* ================================================================ Selection and trash */
 function updateSelectionBar() {
   const n = state.grid ? state.grid.sel.size : 0;
   document.body.classList.toggle('selecting', n > 0);
@@ -718,9 +720,9 @@ function updateSelectionBar() {
 
 async function refreshAll() {
   await loadLibrary();
-  if (state.catId && state.view === 'categoria') await loadCategory(state.catId, true).catch(() => { location.hash = '#/categorias'; });
+  if (state.catId && state.view === 'category') await loadCategory(state.catId, true).catch(() => { location.hash = '#/categorias'; });
   else state.catId = null;
-  if (state.view === 'papelera') await loadTrash(true);
+  if (state.view === 'trash') await loadTrash(true);
   else {
     const t = await api.get('/api/trash').catch(() => null);
     if (t) { state.trashCount = t.items.length; $('#trash-count').textContent = t.items.length ? nf.format(t.items.length) : ''; }
@@ -751,7 +753,7 @@ async function restoreIds(ids, isUndo = false) {
   } catch (e) { toast('Error al restaurar: ' + e.message); }
 }
 
-/* ================================================================ Visor */
+/* ================================================================ Viewer */
 const viewer = {
   el: $('#viewer'),
   open(grid, i) {
@@ -764,20 +766,24 @@ const viewer = {
     $('#v-restore').hidden = !this.trash;
     $('#v-delete').hidden = this.trash;
     $('#v-move').hidden = this.trash;
-    history.pushState({ viewer: true }, '');
+    // each opening has its own history entry, so an old one (e.g. after a reload) is never mistaken for it
+    this.hist = Date.now();
+    history.pushState({ viewer: this.hist }, '');
     this.poke();
     this.show();
   },
   isOpen() { return !this.el.hidden; },
-  close() { if (history.state?.viewer) history.back(); else this.hide(); },
+  close() { if (history.state?.viewer === this.hist) history.back(); else this.hide(); },
   hide() {
     if (this.el.hidden) return;
     const v = $('#v-video');
     v.pause(); v.removeAttribute('src'); v.load();
     $('#v-img').removeAttribute('src');
     $('#v-low').removeAttribute('src');
+    document.querySelectorAll('.v-side img').forEach((i) => i.removeAttribute('src'));
+    this.resetSwipe?.();
     this.el.hidden = true;
-    // deja la cuadrícula en la foto que se estaba viendo
+    // leave the grid at the photo that was being viewed
     const it = this.list[this.i];
     const gi = it ? this.grid.index.get(it[0]) : null;
     if (gi != null) {
@@ -786,11 +792,23 @@ const viewer = {
       if (y < sc.scrollTop + 40 || y > sc.scrollTop + sc.clientHeight - 120) sc.scrollTop = y - sc.clientHeight / 3;
     }
   },
+  /** Is there an item in that direction (1 = next, -1 = previous)? */
+  has(d) { const n = this.i + d; return n >= 0 && n < this.list.length; },
   go(d) {
-    const n = this.i + d;
-    if (n < 0 || n >= this.list.length) return;
-    this.i = n;
+    if (!this.has(d)) return;
+    this.i += d;
     this.show();
+  },
+  /** Neighbours beside the current item, ready to slide in: thumbnail first, then the full view. */
+  fillSides() {
+    for (const [sel, d] of [['#v-prev-slide', -1], ['#v-next-slide', 1]]) {
+      const [low, hi] = document.querySelectorAll(sel + ' img');
+      const n = this.list[this.i + d];
+      if (!n) { low.removeAttribute('src'); hi.removeAttribute('src'); continue; }
+      low.src = thumbUrl(n[0]);
+      if (n[1]) hi.removeAttribute('src'); // video: its thumbnail is enough
+      else hi.src = '/view/' + n[0];
+    }
   },
   show() {
     const it = this.list[this.i];
@@ -816,8 +834,8 @@ const viewer = {
     } else {
       vid.pause(); vid.removeAttribute('src'); vid.removeAttribute('poster'); vid.load();
       vid.hidden = true;
-      // La miniatura (misma proporción que la foto) hace de borrador mientras carga
-      // la buena; cuando la buena está pintada, el borrador se quita del todo.
+      // The thumbnail (same aspect ratio as the photo) stands in while the full image
+      // loads; once the full image is painted, the stand-in is removed.
       low.hidden = false; img.hidden = false;
       img.classList.remove('ok');
       clearTimeout(this.lowT);
@@ -830,12 +848,10 @@ const viewer = {
         });
       };
       img.src = '/view/' + id;
-      // precarga de las vecinas
-      for (const k of [this.i + 1, this.i - 1]) {
-        const n = this.list[k];
-        if (n && !n[1]) { const p = new Image(); p.src = '/view/' + n[0]; }
-      }
+      // already loaded beside it (after a swipe): show it at once, with no blurry step
+      if (img.complete && img.naturalWidth) { img.classList.add('ok'); low.hidden = true; }
     }
+    this.fillSides();
     api.get('/api/item/' + id).then((info) => {
       if (this.token !== token) return;
       this.info = info;
@@ -884,7 +900,7 @@ const viewer = {
   move() {
     const it = this.list[this.i];
     if (!it || this.trash) return;
-    mover.open([it[0]], () => {
+    moveDialog.open([it[0]], () => {
       this.list.splice(this.i, 1);
       if (!this.list.length) return this.close();
       if (this.i >= this.list.length) this.i = this.list.length - 1;
@@ -912,26 +928,145 @@ const viewer = {
   $('#v-video').addEventListener('loadedmetadata', () => viewer.renderInfo());
   $('#v-img').addEventListener('load', () => viewer.renderInfo());
   v.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') viewer.poke(); });
-
-  // Gestos táctiles: deslizar para cambiar de foto, hacia abajo para cerrar, toque para ocultar controles
-  let sx = 0, sy = 0, st = 0, tracking = false;
-  const stage = $('#v-stage');
-  stage.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse') return;
-    tracking = true; sx = e.clientX; sy = e.clientY; st = Date.now();
-  });
-  stage.addEventListener('pointerup', (e) => {
-    if (!tracking) return;
-    tracking = false;
-    const dx = e.clientX - sx, dy = e.clientY - sy;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) viewer.go(dx < 0 ? 1 : -1);
-    else if (dy > 90 && dy > Math.abs(dx) * 1.3) viewer.close();
-    else if (Math.abs(dx) < 8 && Math.abs(dy) < 8 && Date.now() - st < 300 && e.target.tagName !== 'VIDEO') v.classList.toggle('idle');
-  });
-  stage.addEventListener('pointercancel', () => { tracking = false; });
+  setupSwipe();
 })();
 
-/* ================================================================ Móvil (QR) */
+/**
+ * Touch gestures in the viewer.
+ * - Sideways: the photo follows the finger 1:1 with its neighbour beside it; on release it
+ *   finishes at the speed of the flick, or snaps back if the swipe was too short.
+ * - Down: the photo follows the finger and the background fades; far or fast enough closes.
+ * - Tap: shows or hides the controls.
+ */
+function setupSwipe() {
+  const GAP = 16; // px between slides, as in the CSS
+  const v = viewer.el;
+  const stage = $('#v-stage');
+  const track = $('#v-track');
+  const EASE = 'cubic-bezier(.22, .61, .36, 1)';
+  let g = null; // the gesture in progress
+  let settling = null; // { x, timer, done } while the track animates after a release
+  const pointers = new Set();
+
+  const setX = (x) => { track.style.transform = x ? `translate3d(${x}px, 0, 0)` : ''; };
+  const animate = (transform, ms, done) => {
+    track.style.transition = `transform ${ms}ms ${EASE}`;
+    track.style.transform = transform;
+    return setTimeout(() => { track.style.transition = ''; done(); }, ms);
+  };
+  /** Current horizontal offset of the track, also mid-animation. */
+  const currentX = () => new DOMMatrixReadOnly(getComputedStyle(track).transform).m41;
+  const velocity = (samples) => {
+    const last = samples[samples.length - 1];
+    const first = samples.find((s) => last.t - s.t <= 100) || samples[0];
+    return last.t > first.t ? (last.p - first.p) / (last.t - first.t) : 0; // px per ms
+  };
+
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    pointers.add(e.pointerId);
+    if (pointers.size > 1) { cancel(); return; } // a second finger (pinch) is not a swipe
+    if (e.target.closest('button')) return;
+    // leave the bottom of a video to its own controls (seek bar, volume…)
+    if (e.target.tagName === 'VIDEO' && e.clientY > stage.getBoundingClientRect().bottom - 90) return;
+    let base = 0;
+    if (settling) {
+      // caught mid-animation: carry on from where the photo is now
+      clearTimeout(settling.timer);
+      base = currentX();
+      track.style.transition = '';
+      setX(base);
+      settling = null;
+    }
+    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: performance.now(), base, axis: base ? 'x' : null, samples: [] };
+    try { stage.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
+  });
+
+  stage.addEventListener('pointermove', (e) => {
+    if (!g || e.pointerId !== g.id) return;
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+    if (!g.axis) {
+      if (Math.hypot(dx, dy) < 10) return;
+      g.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : dy > 0 ? 'y' : 'none';
+      if (g.axis === 'y') v.classList.add('drag-down');
+    }
+    const t = performance.now();
+    if (g.axis === 'x') {
+      let x = g.base + dx;
+      // nothing on that side: resist like a rubber band instead of stopping dead
+      if ((x < 0 && !viewer.has(1)) || (x > 0 && !viewer.has(-1))) x *= 0.3;
+      g.samples.push({ t, p: x });
+      setX(x);
+    } else if (g.axis === 'y') {
+      const y = Math.max(0, dy);
+      const k = Math.min(1, y / (stage.clientHeight * 0.7));
+      g.samples.push({ t, p: y });
+      track.style.transform = `translate3d(${dx * 0.4}px, ${y}px, 0) scale(${1 - k * 0.25})`;
+      v.style.backgroundColor = `rgba(0, 0, 0, ${1 - k * 0.85})`;
+    }
+  });
+
+  const release = (e) => {
+    pointers.delete(e.pointerId);
+    if (!g || e.pointerId !== g.id) return;
+    const gesture = g;
+    g = null;
+    const w = stage.clientWidth + GAP;
+    if (gesture.axis === 'x') {
+      const x = gesture.samples.length ? gesture.samples[gesture.samples.length - 1].p : gesture.base;
+      const vx = gesture.samples.length > 1 ? velocity(gesture.samples) : 0;
+      // a flick counts even if short; otherwise it has to be dragged a fair way
+      let dir = Math.abs(vx) > 0.35 ? (vx < 0 ? 1 : -1) : Math.abs(x) > w * 0.22 ? (x < 0 ? 1 : -1) : 0;
+      if (dir && !viewer.has(dir)) dir = 0;
+      const target = -dir * w;
+      const ms = dir ? Math.round(Math.min(320, Math.max(160, Math.abs(target - x) / Math.max(Math.abs(vx), 0.8)))) : 200;
+      settling = { timer: animate(`translate3d(${target}px, 0, 0)`, ms, () => {
+        settling = null;
+        setX(0);
+        if (dir) viewer.go(dir);
+      }) };
+    } else if (gesture.axis === 'y') {
+      const y = gesture.samples.length ? gesture.samples[gesture.samples.length - 1].p : 0;
+      const vy = gesture.samples.length > 1 ? velocity(gesture.samples) : 0;
+      if (y > stage.clientHeight * 0.18 || vy > 0.5) {
+        v.style.transition = 'background-color .18s';
+        v.style.backgroundColor = 'rgba(0, 0, 0, 0)';
+        animate(`translate3d(0, ${stage.clientHeight * 0.6}px, 0) scale(.7)`, 180, () => { resetDrag(); viewer.close(); });
+      } else {
+        v.style.transition = 'background-color .2s';
+        v.style.backgroundColor = '';
+        animate('', 200, resetDrag);
+      }
+    } else if (!gesture.axis && e.type === 'pointerup' && performance.now() - gesture.t0 < 300 && e.target.tagName !== 'VIDEO') {
+      v.classList.toggle('idle');
+    }
+  };
+  function resetDrag() {
+    v.classList.remove('drag-down');
+    v.style.transition = '';
+    v.style.backgroundColor = '';
+    track.style.transition = '';
+    setX(0);
+  }
+  function cancel() {
+    if (!g) return;
+    const axis = g.axis;
+    g = null;
+    if (axis === 'y') { v.style.backgroundColor = ''; animate('', 200, resetDrag); }
+    else if (axis === 'x') animate('', 200, () => setX(0));
+  }
+  stage.addEventListener('pointerup', release);
+  stage.addEventListener('pointercancel', release);
+  viewer.resetSwipe = () => {
+    if (settling) clearTimeout(settling.timer);
+    settling = null;
+    g = null;
+    pointers.clear();
+    resetDrag();
+  };
+}
+
+/* ================================================================ Other devices (QR) */
 async function openRemote() {
   $('#modal').hidden = false;
   $('#remote-copy').hidden = true;
@@ -954,8 +1089,8 @@ async function openRemote() {
   } catch (e) { list.textContent = 'Error: ' + e.message; }
 }
 
-/* ================================================================ Índice lateral (años y meses) */
-// En el PC se queda abierto al lado de las fotos; en el móvil sale por encima y se cierra al elegir.
+/* ================================================================ Side index (years and months) */
+// On the PC it stays open beside the photos; on phones it slides over them and closes after a pick.
 const index = {
   open: false,
   expanded: new Set(),
@@ -968,18 +1103,18 @@ const index = {
     this.open = true;
     const cur = g.secAt(g.scroller.scrollTop + 1);
     if (cur?.year != null) this.expanded.add(cur.year);
-    if (this.docked()) localStorage.setItem('galeria.indice', '1');
+    if (this.docked()) localStorage.setItem('galeria.index', '1');
     else history.pushState({ index: true }, '');
     this.refresh();
   },
   close(fromHistory = false) {
     if (!this.open) return;
     this.open = false;
-    if (this.docked()) localStorage.setItem('galeria.indice', '0');
+    if (this.docked()) localStorage.setItem('galeria.index', '0');
     else if (!fromHistory && history.state?.index) history.back();
     this.apply();
   },
-  /** Muestra u oculta el panel según la vista actual (y lo vuelve a montar si está abierto). */
+  /** Shows or hides the panel for the current view (and rebuilds it if it is open). */
   refresh() {
     $('#btn-index').hidden = !this.available();
     this.apply();
@@ -998,7 +1133,7 @@ const index = {
     list.textContent = '';
     this.g = g;
     this.cur = null;
-    // la primera vez, desplegado el año que se está viendo
+    // the first time, expand the year on screen
     if (!this.expanded.size) { const y = g.secAt(g.scroller.scrollTop + 1)?.year; if (y != null) this.expanded.add(y); }
     const years = new Map();
     for (const m of g.months) {
@@ -1019,7 +1154,7 @@ const index = {
       for (const m of months) {
         const b = el('button', 'ix-m');
         const n = m.secs.reduce((a, s) => a + s.items.length, 0);
-        b.append(el('span', '', m.month ? MESES[m.month - 1] : 'Sin fecha'), el('em', '', nf.format(n)));
+        b.append(el('span', '', m.month ? MONTHS[m.month - 1] : 'Sin fecha'), el('em', '', nf.format(n)));
         b.onclick = () => {
           g.scrollToSection(m.secs[0]);
           if (!this.docked()) this.close();
@@ -1034,7 +1169,7 @@ const index = {
     }
     this.sync(true);
   },
-  /** Marca el mes que se está viendo. */
+  /** Highlights the month on screen. */
   sync(center = false) {
     if (!this.open || $('#index').hidden || this.g !== state.grid) return;
     const g = state.grid;
@@ -1049,7 +1184,7 @@ const index = {
   },
 };
 
-/** Copia el enlace con la clave, para pegarlo en el navegador del otro PC. */
+/** Copies the link with the key, to paste into the other PC's browser. */
 async function copyRemoteLink() {
   const url = state.remoteUrl;
   if (!url) return;
@@ -1061,9 +1196,9 @@ async function copyRemoteLink() {
   toast('Enlace copiado. Pégalo en el navegador del otro PC o envíatelo.');
 }
 
-/* ================================================================ Mover a una categoría */
-const mover = {
-  /** Abre la ventana para elegir adónde mover `ids`. `done` se llama si se mueven. */
+/* ================================================================ Move to a category */
+const moveDialog = {
+  /** Opens the dialog to choose where to move `ids`. `done` is called if they are moved. */
   open(ids, done) {
     if (!ids.length || !state.lib) return;
     this.ids = ids;
@@ -1073,24 +1208,24 @@ const mover = {
     $('#mv-form').hidden = true;
     $('#mv-error').textContent = '';
     $('#mv-name').value = '';
-    this.setKind('evento');
+    this.setKind('event');
     this.render();
-    $('#mover').hidden = false;
-    $('#mover').classList.remove('busy');
+    $('#move-dialog').hidden = false;
+    $('#move-dialog').classList.remove('busy');
   },
-  close() { $('#mover').hidden = true; },
-  isOpen() { return !$('#mover').hidden; },
+  close() { $('#move-dialog').hidden = true; },
+  isOpen() { return !$('#move-dialog').hidden; },
   setKind(k) {
     this.kind = k;
     document.querySelectorAll('#mv-kind button').forEach((b) => b.classList.toggle('on', b.dataset.k === k));
-    $('#mv-kind-help').textContent = k === 'evento'
+    $('#mv-kind-help').textContent = k === 'event'
       ? 'Se guarda dentro de su año, como un viaje o una celebración.'
       : 'Una carpeta aparte, sin fecha (por ejemplo, Favoritas).';
   },
   render() {
     const list = $('#mv-list');
     list.textContent = '';
-    const here = state.view === 'categoria' ? state.catId : null;
+    const here = state.view === 'category' ? state.catId : null;
     const row = (cls, iconName, cover, name, note, onClick) => {
       const b = el('button', 'mv-row ' + cls);
       const pic = el('span', 'mv-pic');
@@ -1118,12 +1253,12 @@ const mover = {
       t.append(icon('next'), el('span', '', 'Ocultas'), el('em', '', String(hidden.length)));
       t.onclick = () => { this.hiddenOpen = !this.hiddenOpen; this.render(); };
       list.append(t);
-      // plegadas: ni se cargan sus portadas hasta abrirlas
+      // collapsed: their covers do not even load until opened
       if (this.hiddenOpen) for (const c of hidden) list.append(row('', '', c.cover, c.name, c.note, () => this.send({ target: c.id }, c.name)));
     }
   },
   async send(body, name) {
-    const box = $('#mover');
+    const box = $('#move-dialog');
     if (box.classList.contains('busy')) return;
     box.classList.add('busy');
     $('#mv-error').textContent = '';
@@ -1159,16 +1294,16 @@ async function undoMove(undo) {
   } catch (e) { toast('No se ha podido deshacer: ' + e.message); }
 }
 
-/** Mover la selección (o lo que se ve en el visor). */
+/** Move the selection. */
 function moveSelection() {
-  if (state.view === 'papelera' || !state.grid?.sel.size) return;
-  mover.open([...state.grid.sel]);
+  if (state.view === 'trash' || !state.grid?.sel.size) return;
+  moveDialog.open([...state.grid.sel]);
 }
 function takeOutSelection() {
-  if (state.view !== 'categoria' || !state.grid?.sel.size) return;
-  mover.ids = [...state.grid.sel];
-  mover.done = null;
-  mover.send({ target: 'timeline' }, 'Fotos y vídeos');
+  if (state.view !== 'category' || !state.grid?.sel.size) return;
+  moveDialog.ids = [...state.grid.sel];
+  moveDialog.done = null;
+  moveDialog.send({ target: 'timeline' }, 'Fotos y vídeos');
 }
 
 /* ================================================================ Toast */
@@ -1184,7 +1319,7 @@ function toast(text, action, fn) {
   toastT = setTimeout(() => { t.hidden = true; }, action ? 7000 : 3500);
 }
 
-/* ================================================================ Arranque */
+/* ================================================================ Startup */
 function setup() {
   $('#sel-clear').onclick = () => state.grid?.clearSel();
   $('#filter').addEventListener('click', (e) => {
@@ -1200,10 +1335,10 @@ function setup() {
   $('#sel-restore').onclick = () => state.grid && restoreIds([...state.grid.sel]);
   $('#sel-move').onclick = moveSelection;
   $('#sel-out').onclick = takeOutSelection;
-  $('#mv-close').onclick = () => mover.close();
-  $('#mover').onclick = (e) => { if (e.target.id === 'mover') mover.close(); };
-  $('#mv-kind').onclick = (e) => { const b = e.target.closest('button[data-k]'); if (b) mover.setKind(b.dataset.k); };
-  $('#mv-form').onsubmit = (e) => { e.preventDefault(); mover.create(); };
+  $('#mv-close').onclick = () => moveDialog.close();
+  $('#move-dialog').onclick = (e) => { if (e.target.id === 'move-dialog') moveDialog.close(); };
+  $('#mv-kind').onclick = (e) => { const b = e.target.closest('button[data-k]'); if (b) moveDialog.setKind(b.dataset.k); };
+  $('#mv-form').onsubmit = (e) => { e.preventDefault(); moveDialog.create(); };
   $('#v-move').onclick = () => viewer.move();
   $('#remote-copy').onclick = copyRemoteLink;
   addEventListener('resize', () => index.apply());
@@ -1212,8 +1347,8 @@ function setup() {
   $('#btn-index').onclick = () => index.toggle();
   $('#index-close').onclick = () => index.close();
   $('#index-scrim').onclick = () => index.close();
-  // en el PC el índice empieza abierto (salvo que se haya cerrado)
-  index.open = innerWidth > 900 && localStorage.getItem('galeria.indice') !== '0';
+  // on the PC the index starts open (unless it was closed)
+  index.open = innerWidth > 900 && localStorage.getItem('galeria.index') !== '0';
   $('#btn-remote-top').onclick = openRemote;
   $('#btn-folder').onclick = chooseFolder;
   $('#btn-welcome-folder').onclick = chooseFolder;
@@ -1223,7 +1358,7 @@ function setup() {
   $('#btn-rescan').onclick = async () => {
     const b = $('#btn-rescan');
     b.classList.add('spinning');
-    try { await api.post('/api/rescan'); state.catId = state.view === 'categoria' ? state.catId : null; await refreshAll(); toast('Biblioteca actualizada'); }
+    try { await api.post('/api/rescan'); state.catId = state.view === 'category' ? state.catId : null; await refreshAll(); toast('Biblioteca actualizada'); }
     catch (e) { toast('Error: ' + e.message); }
     b.classList.remove('spinning');
   };
@@ -1231,15 +1366,15 @@ function setup() {
   window.addEventListener('hashchange', route);
   window.addEventListener('popstate', () => {
     if (index.open && !index.docked() && !history.state?.index) index.close(true);
-    if (viewer.isOpen() && !history.state?.viewer) viewer.hide();
+    if (viewer.isOpen() && history.state?.viewer !== viewer.hist) viewer.hide();
   });
 
   document.addEventListener('keydown', (e) => {
     if (e.target.matches('input, textarea')) return;
-    // F11: pantalla completa de la ventana de la app (solo en el PC)
+    // F11: full screen for the app's window (PC only)
     if (e.key === 'F11' && state.local) { e.preventDefault(); api.post('/api/window', { action: 'fullscreen' }).catch(() => {}); return; }
     if (!$('#modal').hidden) { if (e.key === 'Escape') $('#modal').hidden = true; return; }
-    if (mover.isOpen()) { if (e.key === 'Escape') mover.close(); return; }
+    if (moveDialog.isOpen()) { if (e.key === 'Escape') moveDialog.close(); return; }
     if (index.open && !index.docked() && e.key === 'Escape') { index.close(); return; }
     if (viewer.isOpen()) {
       if (e.key === 'ArrowRight') viewer.go(1);
@@ -1253,7 +1388,7 @@ function setup() {
       return;
     }
     if (e.key === 'Escape') state.grid?.clearSel();
-    else if (e.key === 'Delete' && state.grid?.sel.size && state.view !== 'papelera') trashIds([...state.grid.sel]);
+    else if (e.key === 'Delete' && state.grid?.sel.size && state.view !== 'trash') trashIds([...state.grid.sel]);
     else if ((e.key === 'm' || e.key === 'M') && state.grid?.sel.size) moveSelection();
   });
 }

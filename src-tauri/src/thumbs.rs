@@ -1,7 +1,10 @@
-//! Miniaturas (lado corto de 360 px, sin recortar) y versiones de 2048 px para el móvil.
+//! Thumbnails (short side 360 px, uncropped) and 2048 px versions for phones.
 //!
-//! Las fotos JPEG se decodifican ya reducidas (escalado en la DCT, como hacía sharp),
-//! que es lo que hace que una foto de 12 MP tarde milisegundos y no medio segundo.
+//! JPEG photos are decoded already downscaled (scaling in the DCT, as sharp did), which is
+//! what makes a 12 MP photo take milliseconds instead of half a second.
+//!
+//! Video thumbnails come from FFmpeg when it is installed, and otherwise from Windows itself
+//! (the same thumbnails File Explorer shows), so they work out of the box.
 use crate::library::Item;
 use image::{DynamicImage, GenericImageView, ImageReader};
 use std::collections::VecDeque;
@@ -20,9 +23,9 @@ const WORKERS: usize = 3;
 
 #[derive(Clone, Copy)]
 enum Fit {
-    /// el lado corto mide N (miniaturas)
+    /// the short side is N (thumbnails)
     Outside(u32),
-    /// el lado largo mide como mucho N (vista en el móvil)
+    /// the long side is at most N (phone view)
     Inside(u32),
 }
 
@@ -44,7 +47,7 @@ fn exif_orientation(bytes: &[u8]) -> u32 {
         .unwrap_or(1)
 }
 
-/// JPEG decodificado directamente a un tamaño reducido (1/2, 1/4 o 1/8).
+/// A JPEG decoded straight to a reduced size (1/2, 1/4 or 1/8).
 fn decode_jpeg_scaled(bytes: &[u8], fit: Fit) -> Option<DynamicImage> {
     let mut d = jpeg_decoder::Decoder::new(Cursor::new(bytes));
     d.read_info().ok()?;
@@ -59,7 +62,7 @@ fn decode_jpeg_scaled(bytes: &[u8], fit: Fit) -> Option<DynamicImage> {
     match info.pixel_format {
         jpeg_decoder::PixelFormat::RGB24 => image::RgbImage::from_raw(sw, sh, px).map(DynamicImage::ImageRgb8),
         jpeg_decoder::PixelFormat::L8 => image::GrayImage::from_raw(sw, sh, px).map(DynamicImage::ImageLuma8),
-        _ => None, // CMYK y raros: se usa el decodificador general
+        _ => None, // CMYK and other rare formats: use the general decoder
     }
 }
 
@@ -73,15 +76,13 @@ fn decode(path: &Path, fit: Fit) -> Result<DynamicImage, String> {
         r.no_limits();
         img = Some(r.decode().map_err(|e| e.to_string())?);
     }
-    let mut img = img.unwrap();
-    let (w, h) = img.dimensions();
-    let s = fit.scale(w, h);
-    if s < 1.0 {
-        let (nw, nh) = (((w as f64) * s).round().max(1.0) as u32, ((h as f64) * s).round().max(1.0) as u32);
-        img = img.thumbnail_exact(nw, nh);
-    }
-    // girar según la etiqueta EXIF (como hacía sharp con .rotate())
-    Ok(match orientation {
+    let img = fit_to(img.unwrap(), fit);
+    // rotate according to the EXIF tag (as sharp did with .rotate())
+    Ok(apply_orientation(img, orientation))
+}
+
+fn apply_orientation(img: DynamicImage, orientation: u32) -> DynamicImage {
+    match orientation {
         2 => img.fliph(),
         3 => img.rotate180(),
         4 => img.flipv(),
@@ -90,7 +91,18 @@ fn decode(path: &Path, fit: Fit) -> Result<DynamicImage, String> {
         7 => img.rotate270().fliph(),
         8 => img.rotate270(),
         _ => img,
-    })
+    }
+}
+
+/// Scales an image down (never up) to fit.
+fn fit_to(img: DynamicImage, fit: Fit) -> DynamicImage {
+    let (w, h) = img.dimensions();
+    let s = fit.scale(w, h);
+    if s >= 1.0 {
+        return img;
+    }
+    let (nw, nh) = (((w as f64) * s).round().max(1.0) as u32, ((h as f64) * s).round().max(1.0) as u32);
+    img.thumbnail_exact(nw, nh)
 }
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -138,8 +150,19 @@ fn run_ffmpeg(ffmpeg: &Path, args: &[&std::ffi::OsStr]) -> bool {
     }
 }
 
+/// A frame of the video: with FFmpeg if there is one, otherwise with Windows.
 fn make_video_thumb(ffmpeg: Option<&Path>, src: &Path, out: &Path) -> Result<(), String> {
-    let ffmpeg = ffmpeg.ok_or("ffmpeg no disponible")?;
+    let by_ffmpeg = match ffmpeg {
+        Some(f) => ffmpeg_thumb(f, src, out),
+        None => Err("ffmpeg not available".into()),
+    };
+    by_ffmpeg.or_else(|e| match shell::thumbnail(src, THUMB_SIZE * 2) {
+        Ok(img) => write_jpeg(&fit_to(img, Fit::Outside(THUMB_SIZE)), out, 74),
+        Err(e2) => Err(format!("{e}; Windows: {e2}")),
+    })
+}
+
+fn ffmpeg_thumb(ffmpeg: &Path, src: &Path, out: &Path) -> Result<(), String> {
     if let Some(p) = out.parent() {
         fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
@@ -155,10 +178,79 @@ fn make_video_thumb(ffmpeg: Option<&Path>, src: &Path, out: &Path) -> Result<(),
         }
         let _ = fs::remove_file(&tmp);
     }
-    Err("no se pudo extraer un fotograma".into())
+    Err("could not extract a frame".into())
 }
 
-// ------------------------------------------------------------------ cola de trabajos
+/// Thumbnails from the Windows Shell (IShellItemImageFactory): uses the codecs installed in
+/// Windows, so MP4/MOV/AVI/WMV… get a picture without any extra download.
+#[cfg(windows)]
+mod shell {
+    use image::{DynamicImage, RgbImage};
+    use std::ffi::c_void;
+    use std::path::Path;
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+        DIB_RGB_COLORS, HGDIOBJ,
+    };
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+    use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY};
+
+    pub fn thumbnail(path: &Path, size: u32) -> Result<DynamicImage, String> {
+        unsafe {
+            // once per thread; "already initialised" is fine too
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let factory: IShellItemImageFactory =
+                SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).map_err(|e| e.message())?;
+            let side = size as i32;
+            // THUMBNAILONLY: a real frame or nothing, never the file type icon
+            let hbmp = factory
+                .GetImage(SIZE { cx: side, cy: side }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)
+                .map_err(|e| e.message())?;
+            let obj = HGDIOBJ(hbmp.0);
+            let mut bm = BITMAP::default();
+            let ok = GetObjectW(obj, std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut c_void));
+            let (w, h) = (bm.bmWidth, bm.bmHeight.abs());
+            if ok == 0 || w <= 0 || h <= 0 {
+                let _ = DeleteObject(obj);
+                return Err("empty thumbnail".into());
+            }
+            let mut info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h, // top-down rows
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bgra = vec![0u8; (w * h * 4) as usize];
+            let dc = CreateCompatibleDC(None);
+            let lines = GetDIBits(dc, hbmp, 0, h as u32, Some(bgra.as_mut_ptr() as *mut c_void), &mut info, DIB_RGB_COLORS);
+            let _ = DeleteDC(dc);
+            let _ = DeleteObject(obj);
+            if lines == 0 {
+                return Err("could not read the thumbnail".into());
+            }
+            // BGRA (alpha already premultiplied, i.e. over black) → RGB
+            let rgb: Vec<u8> = bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+            RgbImage::from_raw(w as u32, h as u32, rgb).map(DynamicImage::ImageRgb8).ok_or_else(|| "bad bitmap".into())
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod shell {
+    pub fn thumbnail(_: &std::path::Path, _: u32) -> Result<image::DynamicImage, String> {
+        Err("only available on Windows".into())
+    }
+}
+
+// ------------------------------------------------------------------ job queue
 
 struct Job {
     item: Arc<Item>,
@@ -170,17 +262,17 @@ struct Inner {
     thumb_dir: PathBuf,
     preview_dir: PathBuf,
     ffmpeg: Option<PathBuf>,
-    queue: Mutex<Vec<Job>>, // LIFO: lo último que se pide es lo que está en pantalla
+    queue: Mutex<Vec<Job>>, // LIFO: the latest request is what is on screen
     cv: Condvar,
     running: AtomicUsize,
-    bg: Mutex<(VecDeque<Arc<Item>>, Instant, usize)>, // (pendientes, empezar a partir de, total)
+    bg: Mutex<(VecDeque<Arc<Item>>, Instant, usize)>, // (pending, start after, total)
     bg_done: AtomicUsize,
 }
 
 #[derive(Clone)]
 pub struct Thumbs(Arc<Inner>);
 
-/// Si la petición del navegador se cancela (la foto salió de la pantalla), se marca el trabajo.
+/// If the browser cancels the request (the photo scrolled off screen), the job is marked as cancelled.
 pub struct CancelGuard(Arc<AtomicBool>, bool);
 impl Drop for CancelGuard {
     fn drop(&mut self) {
@@ -213,7 +305,7 @@ impl Thumbs {
         }));
         for n in 0..WORKERS {
             let t2 = t.clone();
-            std::thread::Builder::new().name(format!("miniaturas-{n}")).spawn(move || t2.worker(n == 0)).ok();
+            std::thread::Builder::new().name(format!("thumbs-{n}")).spawn(move || t2.worker(n == 0)).ok();
         }
         t
     }
@@ -257,7 +349,7 @@ impl Thumbs {
             match job {
                 Some(j) => {
                     if j.cancelled.load(Ordering::Relaxed) {
-                        let _ = j.tx.send(Err("cancelado".into()));
+                        let _ = j.tx.send(Err("cancelled".into()));
                         continue;
                     }
                     self.0.running.fetch_add(1, Ordering::Relaxed);
@@ -270,8 +362,8 @@ impl Thumbs {
         }
     }
 
-    /// Miniaturas en segundo plano, de lo más nuevo a lo más antiguo, solo cuando no se
-    /// está pidiendo nada (para que el scroll vaya fluido la próxima vez).
+    /// Background thumbnails, newest to oldest, only while nothing else is being requested
+    /// (so scrolling is smooth next time).
     fn background_step(&self) {
         loop {
             if !self.0.queue.lock().unwrap().is_empty() || self.0.running.load(Ordering::Relaxed) > 0 {
@@ -301,7 +393,7 @@ impl Thumbs {
         bg.1 = Instant::now() + Duration::from_secs(8);
     }
 
-    /// Ruta de la miniatura, generándola si hace falta.
+    /// Path of the thumbnail, generating it if needed.
     pub async fn get(&self, it: Arc<Item>) -> Result<PathBuf, String> {
         let out = self.thumb_path(&it);
         if out.exists() {
@@ -312,12 +404,12 @@ impl Thumbs {
         let (tx, rx) = oneshot::channel();
         self.0.queue.lock().unwrap().push(Job { item: it, cancelled, tx });
         self.0.cv.notify_one();
-        let r = rx.await.map_err(|_| "cancelado".to_string())?;
+        let r = rx.await.map_err(|_| "cancelled".to_string())?;
         guard.done();
         r
     }
 
-    /// Versión de 2048 px (para verla en el móvil), guardada para la próxima vez.
+    /// 2048 px version (for viewing on a phone), kept for next time.
     pub async fn preview(&self, it: Arc<Item>) -> Result<PathBuf, String> {
         let out = Self::path_in(&self.0.preview_dir, &it.thumb_key);
         if out.exists() {

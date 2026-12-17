@@ -1,4 +1,4 @@
-// Sin ventana de consola en la versión final
+// No console window in release builds
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
@@ -24,7 +24,7 @@ fn fatal(msg: &str) -> ! {
     eprintln!("{msg}");
     #[cfg(windows)]
     {
-        // aviso visible aunque no haya consola
+        // a visible message even without a console
         let _ = std::process::Command::new("powershell")
             .args(["-NoProfile", "-Command", &format!("Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('{}', '{}')", msg.replace('\'', "''"), NAME)])
             .status();
@@ -36,27 +36,27 @@ fn main() {
     let cfg = config::load().unwrap_or_else(|e| fatal(&format!("No se pudo leer la configuración: {e}")));
     let st = server::AppState::new(cfg);
 
-    // Modo solo servidor (sin ventana): galeria.exe --servidor
-    if std::env::args().any(|a| a == "--servidor") {
+    // Server only, no window: galeria.exe --server
+    if std::env::args().any(|a| a == "--server") {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             let (listener, port) = server::bind(st.cfg().port).await.unwrap_or_else(|e| fatal(&e.to_string()));
             *st.port.lock().unwrap() = port;
-            eprintln!("[galeria] escuchando en http://127.0.0.1:{port}");
+            eprintln!("[galeria] listening on http://127.0.0.1:{port}");
             server::serve(st, listener).await;
         });
         return;
     }
 
     tauri::Builder::default()
-        // Si ya está abierta, la segunda vez solo se muestra la ventana
+        // If it is already running, a second launch just shows the window
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .setup(move |app| {
             let (listener, port) = tauri::async_runtime::block_on(server::bind(st.cfg().port))
                 .unwrap_or_else(|e| fatal(&format!("No se pudo arrancar el servidor: {e}")));
             *st.port.lock().unwrap() = port;
 
-            // F11 (pantalla completa) llega desde la página a través del servidor
+            // F11 (full screen) comes from the page through the server
             let h = app.handle().clone();
             *st.window_cmd.lock().unwrap() = Some(Box::new(move |cmd: &str| {
                 if cmd == "fullscreen" {
@@ -76,13 +76,13 @@ fn main() {
                 .maximized(true)
                 .build()?;
 
-            // Selector de carpetas de Windows, encima de la ventana de la app
+            // Windows folder picker, on top of the app's window
             let w3 = win.clone();
             *st.pick_folder.lock().unwrap() = Some(Box::new(move || {
                 rfd::FileDialog::new().set_title("Elige la carpeta de tus fotos y vídeos").set_parent(&w3).pick_folder()
             }));
 
-            // Cerrar la ventana la esconde: la app sigue en la bandeja para el móvil
+            // Closing the window hides it: the app stays in the tray for phones
             let w2 = win.clone();
             win.on_window_event(move |e| {
                 if let WindowEvent::CloseRequested { api, .. } = e {
@@ -97,8 +97,8 @@ fn main() {
             let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &trash, &sep, &quit])?;
             let st_tray = st.clone();
-            TrayIconBuilder::with_id("bandeja")
-                .icon(app.default_window_icon().cloned().expect("icono"))
+            TrayIconBuilder::with_id("tray")
+                .icon(app.default_window_icon().cloned().expect("app icon"))
                 .tooltip(NAME)
                 .menu(&menu)
                 .show_menu_on_left_click(false)

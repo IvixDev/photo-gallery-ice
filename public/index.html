@@ -39,9 +39,9 @@
     <aside id="sidebar">
       <div class="brand"><img src="icon.svg" alt=""><div><span>Galería</span><small>de Fotos</small></div></div>
       <nav>
-        <a href="#/fotos" data-nav="fotos"><svg><use href="#i-photos"/></svg><span>Fotos y vídeos</span></a>
-        <a href="#/categorias" data-nav="categorias"><svg><use href="#i-albums"/></svg><span>Categorías</span></a>
-        <a href="#/papelera" data-nav="papelera"><svg><use href="#i-trash"/></svg><span>Papelera</span><em id="trash-count"></em></a>
+        <a href="#/fotos" data-nav="photos"><svg><use href="#i-photos"/></svg><span>Fotos y vídeos</span></a>
+        <a href="#/categorias" data-nav="categories"><svg><use href="#i-albums"/></svg><span>Categorías</span></a>
+        <a href="#/papelera" data-nav="trash"><svg><use href="#i-trash"/></svg><span>Papelera</span><em id="trash-count"></em></a>
       </nav>
       <div class="side-foot local-only">
         <button id="btn-remote" class="side-btn"><svg><use href="#i-phone"/></svg><span>Ver en otro dispositivo</span></button>
@@ -78,12 +78,12 @@
         </div>
       </header>
 
-      <section class="view" id="view-fotos"></section>
-      <section class="view" id="view-categorias">
+      <section class="view" id="view-photos"></section>
+      <section class="view" id="view-categories">
         <div class="scroller pad"><div id="cat-list"></div></div>
       </section>
-      <section class="view" id="view-categoria"></section>
-      <section class="view" id="view-papelera"></section>
+      <section class="view" id="view-category"></section>
+      <section class="view" id="view-trash"></section>
 
       <aside id="index" hidden>
         <div class="ix-head"><h2>Índice</h2><button id="index-close" class="icon-btn" title="Cerrar el índice"><svg><use href="#i-close"/></svg></button></div>
@@ -106,21 +106,28 @@
     </main>
 
     <nav id="bottomnav">
-      <a href="#/fotos" data-nav="fotos"><svg><use href="#i-photos"/></svg><span>Fotos y vídeos</span></a>
-      <a href="#/categorias" data-nav="categorias"><svg><use href="#i-albums"/></svg><span>Categorías</span></a>
-      <a href="#/papelera" data-nav="papelera"><svg><use href="#i-trash"/></svg><span>Papelera</span></a>
+      <a href="#/fotos" data-nav="photos"><svg><use href="#i-photos"/></svg><span>Fotos y vídeos</span></a>
+      <a href="#/categorias" data-nav="categories"><svg><use href="#i-albums"/></svg><span>Categorías</span></a>
+      <a href="#/papelera" data-nav="trash"><svg><use href="#i-trash"/></svg><span>Papelera</span></a>
     </nav>
   </div>
 
-  <!-- Visor -->
+  <!-- Viewer -->
   <div id="viewer" hidden>
     <div class="v-stage" id="v-stage">
-      <img id="v-low" alt="">
-      <img id="v-img" alt="">
-      <video id="v-video" controls playsinline preload="metadata"></video>
-      <div id="v-error" hidden>
-        <p>Este vídeo no se puede reproducir aquí.</p>
-        <button class="pill local-only" id="v-open-ext"><svg><use href="#i-open"/></svg><span>Abrir con el reproductor de Windows</span></button>
+      <!-- Swipe track: the current item with its neighbours on either side -->
+      <div class="v-track" id="v-track">
+        <div class="v-slide v-side" id="v-prev-slide"><img alt=""><img alt=""></div>
+        <div class="v-slide" id="v-cur">
+          <img id="v-low" alt="">
+          <img id="v-img" alt="">
+          <video id="v-video" controls playsinline preload="metadata"></video>
+          <div id="v-error" hidden>
+            <p>Este vídeo no se puede reproducir aquí.</p>
+            <button class="pill local-only" id="v-open-ext"><svg><use href="#i-open"/></svg><span>Abrir con el reproductor de Windows</span></button>
+          </div>
+        </div>
+        <div class="v-slide v-side" id="v-next-slide"><img alt=""><img alt=""></div>
       </div>
     </div>
     <div class="v-top">
@@ -137,8 +144,8 @@
     <aside id="v-info" hidden></aside>
   </div>
 
-  <!-- Mover a una categoría -->
-  <div id="mover" hidden>
+  <!-- Move to a category -->
+  <div id="move-dialog" hidden>
     <div class="mv-card">
       <div class="mv-head">
         <h2 id="mv-title">Mover a…</h2>
@@ -146,7 +153,7 @@
       </div>
       <form id="mv-form" hidden autocomplete="off">
         <input id="mv-name" maxlength="80" placeholder="Nombre de la categoría" enterkeyhint="done">
-        <div id="mv-kind" class="seg"><button type="button" data-k="evento" class="on">Evento o viaje</button><button type="button" data-k="coleccion">Colección</button></div>
+        <div id="mv-kind" class="seg"><button type="button" data-k="event" class="on">Evento o viaje</button><button type="button" data-k="collection">Colección</button></div>
         <p id="mv-kind-help" class="muted small"></p>
         <p id="mv-error"></p>
         <button class="pill primary" type="submit"><svg><use href="#i-plus"/></svg><span>Crear y mover</span></button>
@@ -155,7 +162,7 @@
     </div>
   </div>
 
-  <!-- Ver en el móvil -->
+  <!-- View on another device -->
   <div id="modal" hidden>
     <div class="modal-card">
       <button class="icon-btn modal-close" id="modal-close"><svg><use href="#i-close"/></svg></button>

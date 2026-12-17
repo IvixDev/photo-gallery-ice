@@ -1,9 +1,9 @@
-//! Configuración.
+//! Configuration.
 //!
-//! Dónde se guarda `config.json`:
-//! - en la ruta de la variable `GALERIA_CONFIG`, si existe;
-//! - junto al ejecutable, si ya hay uno ahí (modo portable);
-//! - si no, en `%LOCALAPPDATA%\GaleriaDeFotos` (lo normal al descargar la app).
+//! Where `config.json` lives:
+//! - at the path in the `GALERIA_CONFIG` environment variable, if set;
+//! - next to the executable, if there is already one there (portable mode);
+//! - otherwise in `%LOCALAPPDATA%\GaleriaDeFotos` (the usual case after downloading the app).
 use base64::Engine;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 #[derive(Clone)]
 pub struct Config {
     pub app_dir: PathBuf,
-    /// el propio config.json
+    /// the config.json file itself
     pub file: PathBuf,
-    /// carpeta de las fotos (vacía hasta que se elige al iniciar por primera vez)
+    /// photo library folder (empty until it is chosen on first run)
     pub root: PathBuf,
     pub trash_dir: PathBuf,
     pub trash_name: String,
@@ -25,12 +25,12 @@ pub struct Config {
 }
 
 impl Config {
-    /// ¿Hay una carpeta de fotos elegida y existe?
+    /// Has a library folder been chosen, and does it exist?
     pub fn has_library(&self) -> bool {
         !self.root.as_os_str().is_empty() && self.root.is_dir()
     }
 
-    /// La misma configuración con otra carpeta de fotos (y la guarda en config.json).
+    /// The same configuration with another library folder (also saved to config.json).
     pub fn with_root(&self, root: PathBuf) -> Result<Config, String> {
         let mut map = read_map(&self.file);
         map.insert("libraryRoot".into(), Value::String(root.to_string_lossy().to_string()));
@@ -42,7 +42,7 @@ impl Config {
     }
 }
 
-/// Carpeta de la aplicación: la del ejecutable.
+/// The application folder: the executable's.
 pub fn app_dir() -> PathBuf {
     std::env::current_exe()
         .ok()
@@ -96,7 +96,7 @@ pub fn load() -> Result<Config, String> {
             cfg.insert(k.clone(), v.clone());
         }
     }
-    // clave privada para entrar desde el móvil u otros dispositivos
+    // private key that lets phones and other devices in
     if !cfg.get("token").map(|t| t.is_string()).unwrap_or(false) {
         let mut b = [0u8; 12];
         getrandom::getrandom(&mut b).map_err(|e| e.to_string())?;

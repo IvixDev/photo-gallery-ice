@@ -1,4 +1,4 @@
-//! Servidor web: lo usa la ventana de la app y el móvil por la wifi.
+//! Web server: used by the app's own window and by phones over the home network.
 use crate::config::Config;
 use crate::library::{self, Library};
 use crate::thumbs::Thumbs;
@@ -31,16 +31,16 @@ pub type WindowCmd = Box<dyn Fn(&str) + Send + Sync>;
 pub type FolderPicker = Box<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
 pub struct AppState {
-    /// se cambia entera al elegir otra carpeta de fotos
+    /// replaced as a whole when another library folder is chosen
     cfg: RwLock<Arc<Config>>,
-    /// abre el selector de carpetas de Windows (encima de la ventana de la app, si la hay)
+    /// opens the Windows folder picker (on top of the app's window, if there is one)
     pub pick_folder: Mutex<Option<FolderPicker>>,
     pub lib: RwLock<Library>,
     scan_lock: tokio::sync::Mutex<()>,
     pub thumbs: Thumbs,
     pub port: Mutex<u16>,
     pub window_cmd: Mutex<Option<WindowCmd>>,
-    /// últimos movimientos entre categorías (para Deshacer): número -> (origen, destino)
+    /// latest moves between categories (for Undo): number -> (from, to)
     moves: Mutex<(u64, HashMap<u64, Vec<(PathBuf, PathBuf)>>)>,
 }
 
@@ -68,7 +68,7 @@ impl AppState {
     }
 }
 
-/// ffmpeg.exe (para las miniaturas de los vídeos): junto al ejecutable o en el PATH.
+/// ffmpeg.exe (optional, for video thumbnails): next to the executable or on the PATH.
 fn find_ffmpeg(app_dir: &Path) -> Option<PathBuf> {
     let local = app_dir.join("ffmpeg.exe");
     if local.exists() {
@@ -77,7 +77,7 @@ fn find_ffmpeg(app_dir: &Path) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("ffmpeg.exe")).find(|f| f.exists()))
 }
 
-/// Vuelve a leer el disco y la papelera.
+/// Reads the disk and the trash again.
 pub async fn rescan(st: &St, only_if_empty: bool) -> Result<(), String> {
     let _g = st.scan_lock.lock().await;
     if only_if_empty && st.lib.read().unwrap().scanned_at != 0 {
@@ -85,7 +85,7 @@ pub async fn rescan(st: &St, only_if_empty: bool) -> Result<(), String> {
     }
     let cfg = st.cfg();
     if !cfg.has_library() {
-        // todavía no hay carpeta elegida (o ya no existe): biblioteca vacía
+        // no folder chosen yet (or it no longer exists): empty library
         let mut lib = Library::default();
         lib.scanned_at = library::now_ms();
         *st.lib.write().unwrap() = lib;
@@ -99,7 +99,7 @@ pub async fn rescan(st: &St, only_if_empty: bool) -> Result<(), String> {
     })
     .await
     .map_err(|e| e.to_string())??;
-    // miniaturas en segundo plano: cronología y colecciones, de lo más nuevo a lo más antiguo
+    // background thumbnails: timeline and collections, newest to oldest
     let mut bg = Vec::new();
     for g in &lib.timeline {
         bg.extend(g.items.iter().cloned());
@@ -109,12 +109,12 @@ pub async fn rescan(st: &St, only_if_empty: bool) -> Result<(), String> {
     }
     st.thumbs.set_background(bg);
     lib.scanned_at = library::now_ms();
-    eprintln!("[galeria] {} archivos escaneados en {} ms", lib.items.len(), t0.elapsed().as_millis());
+    eprintln!("[galeria] scanned {} files in {} ms", lib.items.len(), t0.elapsed().as_millis());
     *st.lib.write().unwrap() = lib;
     Ok(())
 }
 
-// ------------------------------------------------------------------ acceso
+// ------------------------------------------------------------------ access
 
 fn is_local(req: &Request) -> bool {
     req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_canonical().is_loopback()).unwrap_or(false)
@@ -137,9 +137,9 @@ fn query_param(req: &Request, name: &str) -> Option<String> {
 
 const NO_ACCESS: &str = r#"<!doctype html><meta charset="utf-8"><meta name=viewport content="width=device-width,initial-scale=1">
 <body style="background:#111;color:#eee;font:16px system-ui;display:grid;place-items:center;height:100vh;margin:0;text-align:center;padding:24px">
-<div><h2>Galería de Fotos</h2><p>Para entrar desde este dispositivo, abre la Galería en el PC,<br>pulsa <b>Ver en el móvil</b> y escanea el código QR.</p></div>"#;
+<div><h2>Galería de Fotos</h2><p>Para entrar desde este dispositivo, abre la Galería en el PC,<br>pulsa <b>Ver en otro dispositivo</b> y escanea el código QR.</p></div>"#;
 
-/// El propio PC entra siempre; los demás dispositivos, con la clave del QR.
+/// The PC itself always gets in; other devices need the key from the QR code.
 async fn auth(State(st): State<St>, req: Request, next: Next) -> Response {
     if is_local(&req) {
         return next.run(req).await;
@@ -162,7 +162,7 @@ async fn auth(State(st): State<St>, req: Request, next: Next) -> Response {
     (StatusCode::UNAUTHORIZED, Html(NO_ACCESS)).into_response()
 }
 
-// ------------------------------------------------------------------ utilidades de respuesta
+// ------------------------------------------------------------------ response helpers
 
 fn err500(e: impl ToString) -> Response {
     (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response()
@@ -173,7 +173,7 @@ fn not_found() -> Response {
 }
 
 async fn send_file(path: &Path, req: Request, cache: &'static str) -> Response {
-    // ServeFile no puede fallar (su error es Infallible); los fallos llegan como 404/500
+    // ServeFile can't fail (its error is Infallible); failures arrive as 404/500
     let res = match ServeFile::new(path).oneshot(req).await {
         Ok(r) => r,
         Err(never) => match never {},
@@ -193,7 +193,7 @@ fn ids_from(body: &Value) -> Vec<String> {
     body.get("ids").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
-// ------------------------------------------------------------------ rutas
+// ------------------------------------------------------------------ routes
 
 async fn api_library(State(st): State<St>, req: Request) -> Response {
     if let Err(e) = rescan(&st, true).await {
@@ -233,7 +233,7 @@ async fn api_category(State(st): State<St>, UrlPath(id): UrlPath<String>) -> Res
             "items": c.items.iter().map(|i| compact(i)).collect::<Vec<_>>(),
         }))
         .into_response(),
-        None => (StatusCode::NOT_FOUND, Json(json!({ "error": "no existe" }))).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))).into_response(),
     }
 }
 
@@ -272,7 +272,7 @@ async fn media(State(st): State<St>, UrlPath(id): UrlPath<String>, req: Request)
     send_file(&it.full, req, "max-age=86400").await
 }
 
-/// Pantalla completa: en el PC el original; en el móvil una versión de 2048 px.
+/// Full-screen view: the original on the PC, a 2048 px version on other devices.
 async fn view(State(st): State<St>, UrlPath(id): UrlPath<String>, req: Request) -> Response {
     let Some(it) = st.lib.read().unwrap().lookup(&id) else { return not_found() };
     let gif = it.name.to_lowercase().ends_with(".gif");
@@ -356,13 +356,13 @@ fn bad_request(msg: impl ToString) -> Response {
     (StatusCode::BAD_REQUEST, Json(json!({ "error": msg.to_string() }))).into_response()
 }
 
-/// Mover a una categoría, a una categoría nueva o sacar de la categoría (a la cronología).
-/// { ids, target: "timeline" | id de categoría }  o  { ids, newName, newKind: "evento" | "coleccion" }
+/// Move to a category, to a new category, or out of a category (back to the timeline).
+/// { ids, target: "timeline" | category id }  or  { ids, newName, newKind: "event" | "collection" }
 async fn api_move(State(st): State<St>, Json(body): Json<Value>) -> Response {
     let ids = ids_from(&body);
     let target = body.get("target").and_then(Value::as_str).unwrap_or("").to_string();
     let new_name = body.get("newName").and_then(Value::as_str).map(String::from);
-    let new_kind = if body.get("newKind").and_then(Value::as_str) == Some("coleccion") { "coleccion" } else { "evento" };
+    let new_kind = if body.get("newKind").and_then(Value::as_str) == Some(library::KIND_COLLECTION) { library::KIND_COLLECTION } else { library::KIND_EVENT };
     let (items, dest) = {
         let lib = st.lib.read().unwrap();
         let items: Vec<_> = ids.iter().filter_map(|id| lib.items.get(id).cloned()).collect();
@@ -423,7 +423,7 @@ async fn api_move(State(st): State<St>, Json(body): Json<Value>) -> Response {
 }
 
 async fn api_move_undo(State(st): State<St>, Json(body): Json<Value>) -> Response {
-    let Some(n) = body.get("undo").and_then(Value::as_u64) else { return bad_request("falta undo") };
+    let Some(n) = body.get("undo").and_then(Value::as_u64) else { return bad_request("missing undo") };
     let Some(pairs) = st.moves.lock().unwrap().1.remove(&n) else { return bad_request("Ya no se puede deshacer") };
     let st2 = st.clone();
     let (done, errors) = tokio::task::spawn_blocking(move || library::undo_moves(&st2.cfg(), &pairs)).await.unwrap_or((0, vec!["error".into()]));
@@ -443,7 +443,7 @@ fn explorer(arg: String) {
     let _ = cmd.spawn();
 }
 
-/// Solo desde el PC: abrir la papelera, abrir un archivo o mostrarlo en el Explorador.
+/// PC only: open the trash folder, open a file, or show it in File Explorer.
 async fn api_open(State(st): State<St>, req: Request) -> Response {
     if !is_local(&req) {
         return StatusCode::FORBIDDEN.into_response();
@@ -469,8 +469,8 @@ async fn api_open(State(st): State<St>, req: Request) -> Response {
     Json(json!({ "ok": true })).into_response()
 }
 
-/// Solo desde el PC: elegir la carpeta de las fotos (al iniciar por primera vez o para cambiarla).
-/// Con { path } usa esa ruta; si no, abre el selector de carpetas de Windows.
+/// PC only: choose the library folder (on first run, or to change it).
+/// With { path } that path is used; otherwise the Windows folder picker opens.
 async fn api_setup_folder(State(st): State<St>, req: Request) -> Response {
     if !is_local(&req) {
         return StatusCode::FORBIDDEN.into_response();
@@ -511,7 +511,7 @@ async fn api_setup_folder(State(st): State<St>, req: Request) -> Response {
     Json(json!({ "ok": true, "root": cfg.root.to_string_lossy(), "total": st.lib.read().unwrap().items.len() })).into_response()
 }
 
-/// Solo desde el PC: acciones sobre la ventana (pantalla completa con F11).
+/// PC only: window actions (full screen with F11).
 async fn api_window(State(st): State<St>, req: Request) -> Response {
     if !is_local(&req) {
         return StatusCode::FORBIDDEN.into_response();
@@ -566,7 +566,7 @@ async fn api_status(State(st): State<St>) -> Response {
     Json(st.thumbs.status()).into_response()
 }
 
-/// Interfaz (va dentro del ejecutable).
+/// The web UI (embedded in the executable).
 async fn static_file(req: Request) -> Response {
     let path = req.uri().path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
@@ -605,7 +605,7 @@ pub fn router(st: St) -> Router {
         .with_state(st)
 }
 
-/// Abre el puerto (si está ocupado, prueba los siguientes).
+/// Opens the port (if it is busy, tries the next ones).
 pub async fn bind(port: u16) -> std::io::Result<(tokio::net::TcpListener, u16)> {
     let mut last = None;
     for p in port..port + 10 {
@@ -626,7 +626,7 @@ pub async fn serve(st: St, listener: tokio::net::TcpListener) {
         }
     });
     if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await {
-        eprintln!("[galeria] el servidor se ha parado: {e}");
+        eprintln!("[galeria] the server stopped: {e}");
     }
 }
 

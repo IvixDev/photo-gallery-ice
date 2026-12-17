@@ -36,13 +36,15 @@ now a single ~15 MB executable (instead of ~460 MB of `node_modules`), and scann
   in a collapsed section (`hiddenCategories` in `config.json`).
 - **Move photos between categories**, create a new category from a selection, or take photos out
   of a category back to the timeline. Files are really moved on disk, and every move can be undone.
-- **Viewer** for photos and videos: videos fit the window, keyboard and swipe navigation, an info panel,
-  and EXIF orientation is respected.
+- **Viewer** for photos and videos: videos fit the window, an info panel, EXIF orientation is respected,
+  and arrow keys on the PC. On a phone, **the photo follows your finger** with the next one sliding in beside
+  it, a flick is enough to change photo, and swiping down closes it, as in Google Photos.
 - **Filter**: all / photos only / videos only.
 - **Your own trash**: deleting moves files to a `Papelera` folder inside your library, keeping their
   folder structure. Nothing is ever permanently deleted, and **Restore** puts files back where they were.
 - **Phone and other devices**: a QR code (or a copyable link) with a private key opens the gallery on
   any device on the same network. Phones get lightweight 2048 px versions of the photos.
+- **Video thumbnails out of the box**, taken by Windows itself (the same ones File Explorer shows).
 - **Fast with big libraries**: a virtualized grid, thumbnails generated in the background and cached on disk,
   and HTTP range requests for video streaming.
 - **Selection** with long-press, <kbd>Ctrl</kbd>/<kbd>Shift</kbd>+click, or a whole day or month at once.
@@ -64,14 +66,36 @@ Requires **Windows 10 or 11** (64-bit). The WebView2 runtime it uses comes with 
 
 1. Download **`Galeria-de-Fotos.exe`** from the [latest release](https://github.com/IvixDev/photo-gallery-ice/releases/latest).
    You can put it in any folder; it doesn't need to be installed.
-2. Run it. The app isn't code-signed, so Windows SmartScreen may warn you: click **More info → Run anyway**.
-3. On the welcome screen, click **Elegir carpeta** (choose folder) and pick the folder with your photos and videos.
+2. Your browser may warn that the file **"could be dangerous"** or **"isn't commonly downloaded"**: see
+   [Download warnings](#download-warnings) below and keep the file.
+3. Run it. The app isn't code-signed, so Windows SmartScreen may warn you: click **More info → Run anyway**.
+4. On the welcome screen, click **Elegir carpeta** (choose folder) and pick the folder with your photos and videos.
    The app only reads it: nothing is copied or uploaded.
-4. If Windows Firewall asks, **allow access** so other devices at home can connect.
+5. If Windows Firewall asks, **allow access** so other devices at home can connect.
 
-**Optional, for video thumbnails:** install [FFmpeg](https://ffmpeg.org/download.html), for example with
-`winget install Gyan.FFmpeg`, or put `ffmpeg.exe` next to `Galeria-de-Fotos.exe`. Without it, videos still play;
-they just show a plain tile instead of a preview frame.
+Video thumbnails work out of the box, using the video codecs installed in Windows. **Optionally**, install
+[FFmpeg](https://ffmpeg.org/download.html) (`winget install Gyan.FFmpeg`, or put `ffmpeg.exe` next to
+`Galeria-de-Fotos.exe`) and the app will use it instead, which covers formats Windows can't read.
+
+### Download warnings
+
+Browsers and Windows warn about any program that isn't digitally signed and hasn't been downloaded by many
+people yet. It's the usual case for new open-source projects, not a sign that anything is wrong. To keep it:
+
+| Where | What to click |
+| --- | --- |
+| **Microsoft Edge** | On the download, **···** → **Keep** → **Show more** → **Keep anyway** |
+| **Google Chrome** | In the downloads list, **Keep** (or **Keep dangerous file**) |
+| **Windows SmartScreen** (when you run it) | **More info** → **Run anyway** |
+
+To check that your copy is exactly the one published here, compare its SHA-256 with the one in the
+[release notes](https://github.com/IvixDev/photo-gallery-ice/releases/latest):
+
+```powershell
+Get-FileHash .\Galeria-de-Fotos.exe -Algorithm SHA256
+```
+
+You can also build it yourself from this source code: see [Build from source](#build-from-source).
 
 ### Open it on your phone or another PC
 
@@ -131,7 +155,8 @@ My Photos\
   [axum](https://github.com/tokio-rs/axum) + [tokio](https://tokio.rs/) (HTTP server),
   `tower-http` (static files with range requests, gzip).
 - **Images:** `jpeg-decoder` (fast DCT-scaled JPEG decoding for thumbnails), `image`,
-  `kamadak-exif` (orientation). Video frames come from FFmpeg.
+  `kamadak-exif` (orientation). Video frames come from the Windows Shell thumbnail API
+  (`IShellItemImageFactory`, via the `windows` crate), or from FFmpeg when it's installed.
 - **Frontend:** plain HTML, CSS and JavaScript with no framework or build step. It includes a virtualized grid
   (IntersectionObserver + fixed-size chunks), hash routing and touch gestures. It's embedded in the binary with `rust-embed`.
 - **Other:** `qrcode` (SVG QR codes), `if-addrs` (LAN addresses), `rfd` (native folder picker).
@@ -171,7 +196,7 @@ cargo build --release
 # → target\release\galeria.exe
 ```
 
-For development without a window: `galeria.exe --servidor` runs only the server, and you open
+For development without a window: `galeria.exe --server` runs only the server, and you open
 http://127.0.0.1:3737 in a browser. The `GALERIA_CONFIG` environment variable points the app at a different
 `config.json`, which is handy for test libraries.
 

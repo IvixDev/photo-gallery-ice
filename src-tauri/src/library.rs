@@ -1,4 +1,4 @@
-//! Biblioteca: escaneo del disco, cronología, categorías y papelera.
+//! Library: disk scan, timeline, categories and trash.
 use crate::config::Config;
 use chrono::{Local, TimeZone};
 use regex::Regex;
@@ -12,10 +12,17 @@ use std::time::UNIX_EPOCH;
 
 const IMAGE_EXT: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "avif"];
 const VIDEO_EXT: &[&str] = &["mp4", "mov", "m4v", "webm", "mkv", "avi", "3gp", "wmv"];
+/// Month names as they appear in folder names ("03 - Marzo"): the library convention is Spanish.
 const MONTHS: &[&str] = &[
     "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
     "noviembre", "diciembre",
 ];
+
+/// Folder for items without a reliable date, inside a year folder.
+const UNDATED: &str = "Sin fecha";
+
+pub const KIND_COLLECTION: &str = "collection";
+pub const KIND_EVENT: &str = "event";
 
 #[derive(Debug)]
 pub struct Item {
@@ -41,12 +48,12 @@ pub struct Group {
 
 pub struct Category {
     pub id: String,
-    pub kind: &'static str, // "coleccion" | "evento"
+    pub kind: &'static str, // KIND_COLLECTION | KIND_EVENT
     pub name: String,
     pub note: String,
     pub year: i32,
     pub month: u32,
-    /// carpeta del disco donde están sus archivos
+    /// folder on disk that holds its files
     pub dir: PathBuf,
     pub items: Vec<Arc<Item>>,
 }
@@ -68,9 +75,9 @@ pub struct TrashEntry {
     pub deleted_at: i64,
 }
 
-// ------------------------------------------------------------------ utilidades
+// ------------------------------------------------------------------ helpers
 
-/// minúsculas y sin tildes (para comparar "Japón" con "japon")
+/// lowercase and without accents (so "Café" matches "cafe")
 pub fn norm(s: &str) -> String {
     s.trim()
         .to_lowercase()
@@ -117,7 +124,7 @@ fn re(cell: &'static OnceLock<Regex>, pat: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(pat).unwrap())
 }
 
-/// Fecha a partir del nombre: "2024-04-09 19.47.16", "IMG_20240409_194716", "20240409_194716",
+/// Date from the file name: "2024-04-09 19.47.16", "IMG_20240409_194716", "20240409_194716",
 /// "IMG-20240409-WA0001" (WhatsApp)...
 pub fn date_from_name(name: &str) -> Option<i64> {
     static R1: OnceLock<Regex> = OnceLock::new();
@@ -160,12 +167,12 @@ fn split_parens(s: &str) -> (String, String) {
     }
 }
 
-/// "07 - Viaje a Roma (Julio)" -> mes 7, "Viaje a Roma", "Julio", no es un mes
+/// "07 - Viaje a Roma (Julio)" -> month 7, "Viaje a Roma", "Julio", not a month folder
 fn parse_subfolder(name: &str) -> SubInfo {
     static R: OnceLock<Regex> = OnceLock::new();
     let r = re(&R, r"^(\d{1,2})\s*-\s*(.+)$");
     let Some(c) = r.captures(name) else {
-        let label = if norm(name) == "sin fecha" { "Sin fecha".to_string() } else { name.to_string() };
+        let label = if norm(name) == norm(UNDATED) { UNDATED.to_string() } else { name.to_string() };
         return SubInfo { month: 0, label, note: String::new(), is_month: false };
     };
     let m: u32 = c[1].parse().unwrap_or(0);
@@ -178,7 +185,7 @@ fn skip_name(n: &str) -> bool {
     n.starts_with('.') || n.eq_ignore_ascii_case("desktop.ini") || n.eq_ignore_ascii_case("Thumbs.db")
 }
 
-/// Todos los archivos de foto/vídeo bajo `dir`, con su tamaño y fecha de modificación.
+/// Every photo/video file under `dir`, with its size and modification time.
 fn walk(dir: &Path, out: &mut Vec<(PathBuf, fs::Metadata)>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
@@ -237,7 +244,7 @@ fn year_of(ms: i64) -> (i32, u32) {
     }
 }
 
-// ------------------------------------------------------------------ escaneo
+// ------------------------------------------------------------------ scan
 
 pub fn scan(cfg: &Config) -> Result<Library, String> {
     let root = &cfg.root;
@@ -255,7 +262,7 @@ pub fn scan(cfg: &Config) -> Result<Library, String> {
         let dname = d.file_name().to_string_lossy().to_string();
         let Ok(ft) = d.file_type() else { continue };
         if !ft.is_dir() {
-            // foto o vídeo suelto en la raíz: a la cronología, por su fecha
+            // a loose photo or video in the root: into the timeline, by its date
             if ft.is_file() && !skip_name(&dname) && media_kind(&dname).is_some() {
                 if let Ok(md) = d.metadata() {
                     let it = Arc::new(make_item(root, d.path(), &md, None));
@@ -273,7 +280,7 @@ pub fn scan(cfg: &Config) -> Result<Library, String> {
         let top_full = d.path();
 
         if let Some(c) = year_re.captures(&dname) {
-            // Carpeta de año: "MM - Mes", eventos "MM - Evento (Mes)" y "Sin fecha"
+            // Year folder: "MM - Month", events "MM - Event (Month)" and "Sin fecha" (undated)
             let year: i32 = c[1].parse().unwrap_or(0);
             let Ok(sub) = fs::read_dir(&top_full) else { continue };
             for s in sub.flatten() {
@@ -297,11 +304,11 @@ pub fn scan(cfg: &Config) -> Result<Library, String> {
                 if files.is_empty() {
                     continue;
                 }
-                // Evento: va a Categorías y NO a la cronología
-                if let Some(inf) = info.as_ref().filter(|i| !i.is_month && i.label != "Sin fecha") {
+                // Event: goes to Categories and NOT to the timeline
+                if let Some(inf) = info.as_ref().filter(|i| !i.is_month && i.label != UNDATED) {
                     let id = hash_id(&format!("cat:{}", rel_of(root, &s.path())));
                     let note = [inf.note.clone(), year.to_string()].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" ");
-                    let mut cat = Category { id: id.clone(), kind: "evento", name: inf.label.clone(), note, year, month: inf.month, dir: s.path(), items: vec![] };
+                    let mut cat = Category { id: id.clone(), kind: KIND_EVENT, name: inf.label.clone(), note, year, month: inf.month, dir: s.path(), items: vec![] };
                     for (f, md) in files {
                         let it = Arc::new(make_item(root, f, &md, Some(id.clone())));
                         lib.items.insert(it.id.clone(), it.clone());
@@ -315,7 +322,7 @@ pub fn scan(cfg: &Config) -> Result<Library, String> {
                     let month = match &info {
                         Some(i) => i.month,
                         None => {
-                            // suelto en la carpeta del año: el mes de su fecha
+                            // loose in the year folder: the month of its date
                             let (y, m) = year_of(it.taken);
                             if y == year { m } else { 0 }
                         }
@@ -326,7 +333,7 @@ pub fn scan(cfg: &Config) -> Result<Library, String> {
                 }
             }
         } else {
-            // Colección aparte (una carpeta en la raíz que no es un año): solo en Categorías
+            // Separate collection (a root folder that is not a year): only in Categories
             let mut files = Vec::new();
             walk(&top_full, &mut files);
             if files.is_empty() {
@@ -334,7 +341,7 @@ pub fn scan(cfg: &Config) -> Result<Library, String> {
             }
             let (label, note) = split_parens(&dname);
             let id = hash_id(&format!("cat:{dname}"));
-            let mut cat = Category { id: id.clone(), kind: "coleccion", name: label, note, year: 9999, month: 0, dir: top_full.clone(), items: vec![] };
+            let mut cat = Category { id: id.clone(), kind: KIND_COLLECTION, name: label, note, year: 9999, month: 0, dir: top_full.clone(), items: vec![] };
             for (f, md) in files {
                 let it = Arc::new(make_item(root, f, &md, Some(id.clone())));
                 lib.items.insert(it.id.clone(), it.clone());
@@ -344,9 +351,9 @@ pub fn scan(cfg: &Config) -> Result<Library, String> {
         }
     }
 
-    // Carpeta que no está organizada por años (por ejemplo "Imágenes" con subcarpetas): la
-    // cronología se quedaría vacía, así que en ese caso muestra todo por fecha (y las
-    // carpetas siguen apareciendo también en Categorías).
+    // A folder that is not organised by year (e.g. "Pictures" with subfolders): the timeline
+    // would be empty, so in that case it shows everything by date (and the folders still
+    // appear in Categories too).
     if groups.is_empty() {
         for c in &cats {
             for it in &c.items {
@@ -359,7 +366,7 @@ pub fn scan(cfg: &Config) -> Result<Library, String> {
 
     let by_taken_desc = |a: &Arc<Item>, b: &Arc<Item>| b.taken.cmp(&a.taken).then_with(|| b.name.cmp(&a.name));
     let mut timeline: Vec<Group> = groups.into_values().collect();
-    // "Sin fecha" (mes 0) al final de su año
+    // undated (month 0) at the end of its year
     let mkey = |m: u32| if m == 0 { 0.5 } else { m as f64 };
     timeline.sort_by(|a, b| b.year.cmp(&a.year).then(mkey(b.month).partial_cmp(&mkey(a.month)).unwrap()));
     for g in &mut timeline {
@@ -367,8 +374,8 @@ pub fn scan(cfg: &Config) -> Result<Library, String> {
     }
     cats.retain(|c| !c.items.is_empty());
     cats.sort_by(|a, b| {
-        (a.kind != "coleccion")
-            .cmp(&(b.kind != "coleccion"))
+        (a.kind != KIND_COLLECTION)
+            .cmp(&(b.kind != KIND_COLLECTION))
             .then(b.year.cmp(&a.year))
             .then(b.month.cmp(&a.month))
             .then(norm(&a.name).cmp(&norm(&b.name)))
@@ -382,14 +389,22 @@ pub fn scan(cfg: &Config) -> Result<Library, String> {
     Ok(lib)
 }
 
-// ------------------------------------------------------------------ papelera
+// ------------------------------------------------------------------ trash
 
+/// Index of the trash (where each file came from), inside the trash folder.
 fn manifest_path(cfg: &Config) -> PathBuf {
+    cfg.trash_dir.join(".trash.json")
+}
+
+/// Name used by earlier versions: still read, so an existing trash keeps working.
+fn legacy_manifest_path(cfg: &Config) -> PathBuf {
     cfg.trash_dir.join(".papelera.json")
 }
 
 pub fn read_manifest(cfg: &Config) -> Vec<TrashEntry> {
-    fs::read_to_string(manifest_path(cfg))
+    let path = manifest_path(cfg);
+    let path = if path.exists() { path } else { legacy_manifest_path(cfg) };
+    fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
         .unwrap_or_default()
@@ -397,10 +412,12 @@ pub fn read_manifest(cfg: &Config) -> Vec<TrashEntry> {
 
 fn write_manifest(cfg: &Config, m: &[TrashEntry]) -> Result<(), String> {
     fs::create_dir_all(&cfg.trash_dir).map_err(|e| e.to_string())?;
-    fs::write(manifest_path(cfg), serde_json::to_string_pretty(m).unwrap()).map_err(|e| e.to_string())
+    fs::write(manifest_path(cfg), serde_json::to_string_pretty(m).unwrap()).map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(legacy_manifest_path(cfg));
+    Ok(())
 }
 
-/// Lee la papelera (y quita del registro lo que ya no esté en la carpeta).
+/// Reads the trash (and drops from the index anything no longer in the folder).
 pub fn load_trash(cfg: &Config) -> HashMap<String, Arc<Item>> {
     let manifest = read_manifest(cfg);
     let mut out = HashMap::new();
@@ -446,7 +463,7 @@ fn move_file(src: &Path, dst: &Path) -> Result<(), String> {
     if fs::rename(src, dst).is_ok() {
         return Ok(());
     }
-    // otra unidad: copiar y luego quitar el original
+    // another drive: copy, then remove the original
     fs::copy(src, dst).map_err(|e| e.to_string())?;
     fs::remove_file(src).map_err(|e| e.to_string())
 }
@@ -487,7 +504,7 @@ pub fn restore_from_trash(cfg: &Config, items: Vec<Arc<Item>>) -> Result<MoveRes
                 let rel = rel_of(&cfg.trash_dir, &it.full);
                 manifest.retain(|e| e.trash_rel != rel);
                 r.done.push(it.id.clone());
-                // quitar carpetas que se hayan quedado vacías dentro de la papelera
+                // remove folders left empty inside the trash
                 let mut dir = it.full.parent().map(Path::to_path_buf);
                 while let Some(d) = dir {
                     if d == cfg.trash_dir || !d.starts_with(&cfg.trash_dir) || fs::remove_dir(&d).is_err() {
@@ -503,16 +520,16 @@ pub fn restore_from_trash(cfg: &Config, items: Vec<Arc<Item>>) -> Result<MoveRes
     Ok(r)
 }
 
-// ------------------------------------------------------------------ mover entre categorías
+// ------------------------------------------------------------------ moving between categories
 
-/// Adónde se mueven: a la cronología (carpeta de su año y mes) o a la carpeta de una categoría.
+/// Where items go: to the timeline (their year and month folder) or to a category's folder.
 pub enum Dest {
     Timeline,
     Dir(PathBuf),
 }
 
 pub struct MoveBatch {
-    /// (de dónde venía, dónde ha quedado), para poder deshacer
+    /// (where it was, where it is now), so the move can be undone
     pub pairs: Vec<(PathBuf, PathBuf)>,
     pub done: Vec<String>,
     pub errors: Vec<(String, String)>,
@@ -526,7 +543,7 @@ fn cap(s: &str) -> String {
     }
 }
 
-/// Carpeta del año en la raíz ("2024" o "2024 (lo que sea)"); si no existe, "2024".
+/// The year folder in the root ("2024" or "2024 (anything)"); "2024" if there is none.
 fn year_dir(root: &Path, year: i32) -> PathBuf {
     static YEAR: OnceLock<Regex> = OnceLock::new();
     let r = re(&YEAR, r"^(\d{4})\b");
@@ -545,7 +562,7 @@ fn year_dir(root: &Path, year: i32) -> PathBuf {
     found.into_iter().next().unwrap_or_else(|| root.join(year.to_string()))
 }
 
-/// Carpeta del mes dentro del año ("03 - Marzo"); si no existe, se crea con ese nombre.
+/// The month folder inside the year ("03 - Marzo"); created with that name if missing.
 fn month_dir(ydir: &Path, month: u32) -> PathBuf {
     if let Ok(rd) = fs::read_dir(ydir) {
         for e in rd.flatten() {
@@ -562,15 +579,15 @@ fn month_dir(ydir: &Path, month: u32) -> PathBuf {
     ydir.join(format!("{:02} - {}", m, cap(MONTHS[(m - 1) as usize])))
 }
 
-/// Dónde va una foto que vuelve a la cronología: su año y su mes, según su fecha.
+/// Where a photo goes back to in the timeline: its year and month, by its date.
 pub fn timeline_dir(root: &Path, taken: i64) -> PathBuf {
     let (y, m) = year_of(taken);
     month_dir(&year_dir(root, y), m)
 }
 
-/// Carpeta para una categoría nueva.
-/// Evento: dentro del año de la foto más antigua, "MM - Nombre (Mes)" o "(Mes-Mes)".
-/// Colección: una carpeta aparte en la raíz.
+/// Folder for a new category.
+/// Event: inside the year of the oldest photo, "MM - Name (Month)" or "(Month-Month)".
+/// Collection: a separate folder in the root.
 pub fn new_category_dir(cfg: &Config, name: &str, kind: &str, items: &[Arc<Item>]) -> Result<PathBuf, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -582,7 +599,7 @@ pub fn new_category_dir(cfg: &Config, name: &str, kind: &str, items: &[Arc<Item>
     if name.chars().any(|c| "<>:\"/\\|?*()".contains(c) || c.is_control()) || name.starts_with('.') || name.ends_with('.') {
         return Err("El nombre no puede llevar \\ / : * ? \" < > | ( ) ni empezar o acabar en punto".into());
     }
-    if kind == "coleccion" {
+    if kind == KIND_COLLECTION {
         static YEAR: OnceLock<Regex> = OnceLock::new();
         if re(&YEAR, r"^\d{4}\b").is_match(name) {
             return Err("Una colección no puede empezar por un año".into());
@@ -592,7 +609,7 @@ pub fn new_category_dir(cfg: &Config, name: &str, kind: &str, items: &[Arc<Item>
         }
         return Ok(cfg.root.join(name));
     }
-    if MONTHS.contains(&norm(name).as_str()) || norm(name) == "sin fecha" {
+    if MONTHS.contains(&norm(name).as_str()) || norm(name) == norm(UNDATED) {
         return Err("Un evento no puede llamarse como un mes".into());
     }
     let first = items.iter().min_by_key(|i| i.taken).ok_or("No hay nada que mover")?;
@@ -606,7 +623,7 @@ pub fn new_category_dir(cfg: &Config, name: &str, kind: &str, items: &[Arc<Item>
     Ok(year_dir(&cfg.root, y).join(format!("{:02} - {} ({})", m0, name, note)))
 }
 
-/// Quita las carpetas que se han quedado vacías (nunca la raíz ni las carpetas de primer nivel).
+/// Removes folders left empty (never the root nor top-level folders).
 fn prune_empty(root: &Path, from: Option<&Path>) {
     let mut dir = from.map(Path::to_path_buf);
     while let Some(d) = dir {
@@ -624,7 +641,7 @@ pub fn move_items(cfg: &Config, items: Vec<Arc<Item>>, dest: &Dest) -> MoveBatch
             Dest::Timeline => timeline_dir(&cfg.root, it.taken),
             Dest::Dir(d) => d.clone(),
         };
-        // ya está en esa carpeta: nada que hacer
+        // already in that folder: nothing to do
         if it.full.parent().map(|p| p.to_string_lossy().to_lowercase()) == Some(dir.to_string_lossy().to_lowercase()) {
             b.done.push(it.id.clone());
             continue;
@@ -642,7 +659,7 @@ pub fn move_items(cfg: &Config, items: Vec<Arc<Item>>, dest: &Dest) -> MoveBatch
     b
 }
 
-/// Deshace un movimiento: cada archivo vuelve a donde estaba.
+/// Undoes a move: every file goes back to where it was.
 pub fn undo_moves(cfg: &Config, pairs: &[(PathBuf, PathBuf)]) -> (usize, Vec<String>) {
     let mut n = 0;
     let mut errors = vec![];
@@ -659,7 +676,7 @@ pub fn undo_moves(cfg: &Config, pairs: &[(PathBuf, PathBuf)]) -> (usize, Vec<Str
 }
 
 impl Library {
-    /// Quita del índice lo que se ha movido a la papelera (sin volver a escanear).
+    /// Drops from the index what was moved to the trash (without rescanning).
     pub fn remove(&mut self, ids: &[String]) {
         for id in ids {
             self.items.remove(id);
