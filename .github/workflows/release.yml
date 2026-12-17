@@ -1,0 +1,49 @@
+# Pushing a tag such as v1.2.0 builds the app on GitHub's own machines and leaves a draft
+# release with the .exe, its SHA-256 and a signed build provenance (who built it, from which
+# commit). Check it with:  gh attestation verify Galeria-de-Fotos.exe -R IvixDev/photo-gallery-ice
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write      # create the release
+  id-token: write      # sign the provenance
+  attestations: write  # store it
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The tag matches the app's version
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version' src-tauri/Cargo.toml | cut -d'"' -f2)
+          conf=$(grep -m1 '"version"' src-tauri/tauri.conf.json | cut -d'"' -f4)
+          echo "tag ${GITHUB_REF_NAME}, Cargo.toml ${version}, tauri.conf.json ${conf}"
+          test "v${version}" = "${GITHUB_REF_NAME}" && test "${conf}" = "${version}"
+      - name: Tests
+        working-directory: src-tauri
+        run: cargo test --release --locked
+      - name: Build
+        working-directory: src-tauri
+        run: cargo build --release --locked
+      - name: Package
+        shell: bash
+        run: |
+          mkdir dist
+          cp src-tauri/target/release/galeria.exe dist/Galeria-de-Fotos.exe
+          cd dist && sha256sum Galeria-de-Fotos.exe > Galeria-de-Fotos.exe.sha256 && cat Galeria-de-Fotos.exe.sha256
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/Galeria-de-Fotos.exe
+      - name: Draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/Galeria-de-Fotos.exe dist/Galeria-de-Fotos.exe.sha256 \
+            --draft --title "Galería de Fotos ${GITHUB_REF_NAME#v}" --generate-notes

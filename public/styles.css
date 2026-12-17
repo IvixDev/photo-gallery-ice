@@ -311,7 +311,11 @@ body.index-open .view { margin-right: 248px; }
 .lan-switch input:disabled { opacity: .6; }
 .lan-switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #remote-off[hidden], #remote-help[hidden] { display: none; }
-.remote-copy { margin: 0 auto 16px; display: flex; }
+.remote-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 0 0 16px; }
+.remote-actions[hidden] { display: none; }
+.home-only { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 14px; padding: 12px 14px; border-radius: 12px; background: rgba(250, 190, 80, .1); color: #f3d9a4; font-size: 13px; line-height: 1.45; text-align: left; }
+.home-only svg { flex: none; width: 18px; height: 18px; margin-top: 1px; }
+.sprite { position: absolute; }
 .remote-copy[hidden] { display: none; }
 
 /* ---------------------------------------------------------------- modal / toast */

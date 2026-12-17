@@ -1,15 +1,20 @@
-# configuración y caché locales (llevan la clave privada y miniaturas de las fotos)
+# local settings and cache (thumbnails of the photos)
 config.json
 data/
 
-# compilación y binarios (el .exe se publica en Releases)
+# build output and binaries (the .exe is published in Releases)
 src-tauri/target/
 src-tauri/gen/
 dist/
 *.exe
 *.lnk
 
-# varios
+# other
 node_modules/
 .playwright-mcp/
 *.stackdump
+
+# the trash lives next to the executable and holds real photos: never commit it
+Papelera/
+.trash.json
+*.tmp

@@ -40,8 +40,9 @@ now a single ~15 MB executable (instead of ~460 MB of `node_modules`), and scann
   and arrow keys on the PC. On a phone, **the photo follows your finger** with the next one sliding in beside
   it, a flick is enough to change photo, and swiping down closes it, as in Google Photos.
 - **Filter**: all / photos only / videos only.
-- **Your own trash**: deleting moves files to a `Papelera` folder inside your library, keeping their
-  folder structure. Nothing is ever permanently deleted, and **Restore** puts files back where they were.
+- **Your own trash**: deleting moves files to a `Papelera` folder **next to the app**, keeping their folder
+  structure. Nothing is ever permanently deleted, and **Restore** puts files back where they were, even after
+  switching to another library.
 - **Phone and other devices**: a QR code (or a copyable link) with a private key opens the gallery on
   any device on the same network. Phones get lightweight 2048 px versions of the photos.
 - **Video thumbnails out of the box**, taken by Windows itself (the same ones File Explorer shows).
@@ -73,8 +74,9 @@ Requires **Windows 10 or 11** (64-bit). The WebView2 runtime it uses comes with 
    The app only reads it: nothing is copied or uploaded.
 
 Video thumbnails work out of the box, using the video codecs installed in Windows. **Optionally**, install
-[FFmpeg](https://ffmpeg.org/download.html) (`winget install Gyan.FFmpeg`, or put `ffmpeg.exe` next to
-`Galeria-de-Fotos.exe`) and the app will use it instead, which covers formats Windows can't read.
+[FFmpeg](https://ffmpeg.org/download.html) (`winget install Gyan.FFmpeg`) and the app will use it instead, which
+covers formats Windows can't read. FFmpeg is only looked up in the folders on your `PATH`: an `ffmpeg.exe`
+that happens to sit next to the app (in Downloads, say) is never run.
 
 ### Download warnings
 
@@ -104,9 +106,15 @@ You can also build it yourself from this source code: see [Build from source](#b
    make sure your home Wi-Fi is set to *Private* in Windows settings (not *Public*).
 3. On a **phone**, scan the QR code with the camera. On **another PC**, click **Copiar enlace** (copy link)
    and open the link in its browser.
-4. That's it: the device stays authorized, so next time just open `http://<your-pc-ip>:3737`.
+4. The device stays authorized **until the app is restarted on the PC**: the key is new every time the app
+   starts, so after a restart scan the code again. **Cambiar la clave** (change the key) shuts every device out at once.
 
 Both devices must be on the same network, and the app must be running on the PC (it can sit in the tray).
+
+> [!WARNING]
+> **For home use.** The connection between devices is plain HTTP, not encrypted: anyone on the same network
+> could read the photos that are being viewed. Turn network access on only on networks you trust (your home
+> Wi-Fi), never on public Wi-Fi.
 
 ### Change folder or quit
 
@@ -126,9 +134,12 @@ My Photos\
 │   ├── 07 - Trip to Rome (Julio)\     ← "MM - Name (Month)" → event category
 │   └── Sin fecha\                     ← undated → end of that year
 ├── Favourites\                        ← a top-level folder that isn't a year → collection
-├── IMG_20240409_194716.jpg            ← loose files → timeline, by date
-└── Papelera\                          ← the app's trash (created when needed)
+└── IMG_20240409_194716.jpg            ← loose files → timeline, by date
 ```
+
+The trash is not inside the library but in a `Papelera` folder next to `Galeria-de-Fotos.exe` (or next to
+`config.json` if the app's folder can't be written to). Each deleted file records which library it came from.
+Older versions kept the trash inside the library: it's moved next to the app automatically on first start.
 
 - **Timeline:** everything in year/month folders and loose files in the root.
 - **Categories:** event folders inside a year, and top-level folders that aren't a year.
@@ -140,26 +151,52 @@ My Photos\
 
 ### Architecture
 
+The app is a single Rust executable: a [Tauri 2](https://tauri.app/) window (WebView2) that shows the
+page served by its own local [axum](https://github.com/tokio-rs/axum) web server, the same one phones use.
+
+The code follows a **hexagonal architecture** (ports and adapters), so new features or a different
+front end can be added without touching the rules of the library:
+
 ```
-┌──────────────── Galeria-de-Fotos.exe (Rust) ────────────────┐
-│  Tauri 2 window (WebView2) ──▶ http://127.0.0.1:3737        │
-│                                                             │
-│  axum HTTP server (127.0.0.1:3737; on the LAN when enabled) │
-│   ├─ /api/*        library, categories, trash, move, setup  │
-│   ├─ /thumb/:id    thumbnails (generated & cached on disk)  │
-│   ├─ /view/:id     2048 px previews for remote devices      │
-│   ├─ /media/:id    originals, with Range support for video  │
-│   └─ /*            the web UI, embedded in the executable   │
-└─────────────────────────────────────────────────────────────┘
+            ┌──────────── inbound adapters ────────────┐
+            │  http (axum): API, files, security       │
+            │  desktop (Tauri): window, tray           │
+            └──────────────────┬───────────────────────┘
+                               ▼
+            ┌──────────── application ─────────────────┐
+            │  Gallery: scan, trash, restore, move,    │
+            │           undo, thumbnails               │
+            │  Access: per-launch key, network switch  │
+            └──────┬─────────────────────────┬─────────┘
+                   ▼                         ▼ ports (traits)
+            ┌── domain ──────────┐   ┌──── outbound adapters ───────────┐
+            │ dates & time zones │   │ fs_store       files on disk     │
+            │ folder naming      │   │ settings_json  config.json       │
+            │ catalog: timeline  │   │ thumbs         images & video    │
+            │ and categories     │   │ timezone       Windows time zone │
+            │ (pure, no I/O)     │   │ system         File Explorer     │
+            └────────────────────┘   └──────────────────────────────────┘
 ```
 
-- **Backend:** Rust, [Tauri 2](https://tauri.app/) (window, tray, single instance),
-  [axum](https://github.com/tokio-rs/axum) + [tokio](https://tokio.rs/) (HTTP server),
+- **domain** is plain Rust with no I/O, including its own calendar and time-zone arithmetic (no date crate).
+- **application** only talks to the outside through the traits in `ports.rs`, so it's tested against a
+  temporary folder with fakes for the rest.
+- **main.rs** is the composition root: it builds the adapters and hands them to the application.
+
+| Route | |
+| --- | --- |
+| `/api/*` | library, categories, trash, move, setup, network access |
+| `/thumb/:id` | thumbnails (generated and cached on disk) |
+| `/view/:id` | 2048 px previews for remote devices |
+| `/media/:id` | originals, with Range support for video |
+| `/*` | the web UI, embedded in the executable |
+
+- **Backend:** Rust, Tauri 2 (window, tray, single instance), axum + [tokio](https://tokio.rs/),
   `tower-http` (static files with range requests, gzip).
 - **Images:** `jpeg-decoder` (fast DCT-scaled JPEG decoding for thumbnails), `image`,
   `kamadak-exif` (orientation). Video frames come from the Windows Shell thumbnail API
   (`IShellItemImageFactory`, via the `windows` crate), or from FFmpeg when it's installed.
-- **Frontend:** plain HTML, CSS and JavaScript with no framework or build step. It includes a virtualized grid
+- **Frontend:** plain HTML, CSS and JavaScript (ES modules, no framework or build step): a virtualized grid
   (IntersectionObserver + fixed-size chunks), hash routing and touch gestures. It's embedded in the binary with `rust-embed`.
 - **Other:** `qrcode` (SVG QR codes), `if-addrs` (LAN addresses), `rfd` (native folder picker).
 
@@ -169,7 +206,9 @@ My Photos\
 - Network access is **off by default**: the server only listens on `127.0.0.1` until you turn it on, and turning
   it off disconnects every device at once.
 - The PC itself always has access. Other devices need the private key in the QR code or link,
-  which is then kept in an HTTP-only cookie. To revoke all devices, delete `token` from `config.json` and restart.
+  which is then kept in an HTTP-only cookie. The key is random, **new every time the app starts**, and only
+  kept in memory (never written to disk). **Cambiar la clave** makes a new one at any time.
+- The connection is plain HTTP: it's meant for a home network you trust (see the warning above).
 - Requests are only accepted for `localhost`, IP addresses and the PC's own name, which blocks DNS-rebinding
   attacks from web pages. Changes must be JSON requests from the app's own pages (no cross-site requests), and every
   response carries a strict Content-Security-Policy and anti-framing headers.
@@ -177,7 +216,12 @@ My Photos\
   serialised, so the PC and a phone acting at once can't lose track of deleted files.
 - Remote devices can browse, move and send photos to the trash, but they can't change the library folder,
   open files on the PC, or see the QR code.
-- Files are never permanently deleted by the app.
+- Files are never permanently deleted by the app. Paths read from the trash index are checked, so a tampered
+  index can't make the app move files outside the trash or the library.
+- **Memory limits:** files over 300 MB and images over 200 megapixels are refused before decoding, the decoders
+  have their own allocation caps, and all decoding shares a memory budget, so a huge or malformed image can't
+  exhaust the PC's memory.
+- **FFmpeg** is only taken from the `PATH`, never from the app's folder or the current folder.
 
 ### Configuration
 
@@ -188,10 +232,9 @@ otherwise in `%LOCALAPPDATA%\GaleriaDeFotos\`. Thumbnails are cached in a `data`
 | --- | --- | --- |
 | `libraryRoot` | *(chosen on first run)* | Folder with your photos and videos |
 | `port` | `3737` | Port of the local server; the next free one is used if it's busy |
-| `trashFolderName` | `Papelera` | Name of the trash folder inside the library |
+| `trashFolderName` | `Papelera` | Name of the trash folder next to the app |
 | `hiddenCategories` | `[]` | Category names shown only in the collapsed "Ocultas" (hidden) section |
 | `lanAccess` | `false` | Whether other devices on the network can connect (the switch in *Ver en otro dispositivo*) |
-| `token` | *(random)* | Private key for other devices |
 | `dataDir` | `data` next to the config | Where thumbnails and previews are cached |
 
 ## Build from source
@@ -211,13 +254,38 @@ http://127.0.0.1:3737 in a browser. The `GALERIA_CONFIG` environment variable po
 `config.json`, which is handy for test libraries.
 
 ```
-public/          web UI (index.html, styles.css, app.js)
+public/                 web UI: index.html, styles.css, js/ (ES modules)
 src-tauri/src/
-  main.rs        window, tray, startup
-  server.rs      HTTP API, access control, static files
-  library.rs     scanning, timeline/categories, trash, moving files
-  thumbs.rs      thumbnail & preview generation (worker threads, cache)
-  config.rs      config.json handling
+  main.rs               composition root: builds everything and starts the window or the server
+  lib.rs                the crate's map
+  domain/               time.rs, naming.rs, model.rs, catalog.rs (pure, unit tested)
+  ports.rs              the traits the application needs from the outside
+  application/          gallery.rs (use cases), access.rs (key), desktop.rs, settings.rs
+  adapters/
+    http/               router, security (Host, origin, key), api, files, remote access
+    desktop.rs          Tauri window and tray
+    fs_store.rs         files on disk
+    settings_json.rs    config.json
+    thumbs/             thumbnails, decoding limits, video frames
+    timezone.rs         Windows time zone rules
+    system.rs           File Explorer, folder picker
+src-tauri/tests/        integration tests (trash, moves, HTTP security)
+```
+
+### Tests and releases
+
+```powershell
+cd src-tauri
+cargo test --release
+```
+
+GitHub Actions runs the tests and a release build on every push. Pushing a version tag (`v1.2.0`) builds
+the `.exe` on GitHub's machines and attaches it to a release with its SHA-256 and a signed
+[build provenance](https://docs.github.com/actions/security-guides/using-artifact-attestations), so you can
+check that a download was built from this repository:
+
+```powershell
+gh attestation verify Galeria-de-Fotos.exe -R IvixDev/photo-gallery-ice
 ```
 
 ## License

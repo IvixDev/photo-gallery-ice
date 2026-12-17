@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <svg class="sprite" width="0" height="0" aria-hidden="true">
     <symbol id="i-photos" viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m4.5 16 4.2-4.2a1 1 0 0 1 1.4 0L14 15.7l1.8-1.8a1 1 0 0 1 1.4 0l2.4 2.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="15.5" cy="8.5" r="1.6" fill="currentColor"/></symbol>
     <symbol id="i-albums" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 6.5h15M9.5 6.5V4.8c0-.7.6-1.3 1.3-1.3h2.4c.7 0 1.3.6 1.3 1.3v1.7M6.5 6.5l.8 12.2c.1 1 .9 1.8 1.9 1.8h5.6c1 0 1.8-.8 1.9-1.8l.8-12.2M10 10.5v6M14 10.5v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
@@ -170,14 +170,18 @@
       <label class="lan-switch"><input type="checkbox" id="lan-toggle" role="switch"><span>Permitir el acceso desde otros dispositivos de esta red</span></label>
       <p class="muted" id="remote-help">Con el móvil: conéctalo a la misma wifi que este PC y escanea el código con la cámara.<br>Con otro PC de casa: copia el enlace y ábrelo en su navegador.</p>
       <p class="muted" id="remote-off" hidden>Desactivado: solo este PC puede abrir la Galería. Actívalo cuando quieras verla en el móvil o en otro PC; Windows te preguntará por el firewall la primera vez.</p>
+      <p class="home-only"><svg><use href="#i-info"/></svg><span><b>Pensado para casa.</b> La conexión no va cifrada: actívalo solo en redes de confianza (tu wifi), nunca en una wifi pública.</span></p>
       <div id="remote-list"></div>
-      <button class="pill primary remote-copy" id="remote-copy" hidden><svg><use href="#i-copy"/></svg><span>Copiar enlace</span></button>
-      <p class="muted small">El código lleva una clave privada: solo entra quien lo escanee. Si Windows pregunta por el firewall, permite el acceso en <b>redes privadas</b>. La Galería tiene que estar abierta en el PC.</p>
+      <div class="remote-actions" id="remote-actions" hidden>
+        <button class="pill primary" id="remote-copy"><svg><use href="#i-copy"/></svg><span>Copiar enlace</span></button>
+        <button class="pill" id="remote-new-key"><svg><use href="#i-refresh"/></svg><span>Cambiar la clave</span></button>
+      </div>
+      <p class="muted small">El código lleva una clave privada: solo entra quien lo escanee. La clave cambia cada vez que abres la Galería en el PC, así que en el móvil tendrás que volver a escanear el código. <b>Cambiar la clave</b> deja fuera al instante a todos los dispositivos que ya habían entrado. Si Windows pregunta por el firewall, permite el acceso en <b>redes privadas</b>. La Galería tiene que estar abierta en el PC.</p>
     </div>
   </div>
 
   <div id="toast" hidden><span id="toast-text"></span><button id="toast-action"></button></div>
 
-  <script src="app.js"></script>
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>
