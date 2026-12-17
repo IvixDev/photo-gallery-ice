@@ -303,6 +303,14 @@ body.index-open .view { margin-right: 248px; }
 .mv-hidden svg { width: 18px; height: 18px; transition: transform .2s; }
 .mv-hidden.open svg { transform: rotate(90deg); }
 .mv-hidden em { font-style: normal; font-weight: 500; padding: 1px 8px; border-radius: 10px; background: var(--surface-2); }
+.lan-switch { display: flex; align-items: center; gap: 12px; margin: 18px 0 8px; padding: 14px 16px; background: var(--surface-2); border-radius: 14px; cursor: pointer; }
+.lan-switch input { appearance: none; flex: none; width: 40px; height: 24px; margin: 0; border-radius: 12px; background: var(--muted); position: relative; cursor: pointer; transition: background .2s; }
+.lan-switch input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .2s cubic-bezier(.22,.61,.36,1); }
+.lan-switch input:checked { background: var(--accent); }
+.lan-switch input:checked::after { transform: translateX(16px); }
+.lan-switch input:disabled { opacity: .6; }
+.lan-switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#remote-off[hidden], #remote-help[hidden] { display: none; }
 .remote-copy { margin: 0 auto 16px; display: flex; }
 .remote-copy[hidden] { display: none; }
 

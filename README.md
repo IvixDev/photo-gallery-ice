@@ -71,7 +71,6 @@ Requires **Windows 10 or 11** (64-bit). The WebView2 runtime it uses comes with 
 3. Run it. The app isn't code-signed, so Windows SmartScreen may warn you: click **More info → Run anyway**.
 4. On the welcome screen, click **Elegir carpeta** (choose folder) and pick the folder with your photos and videos.
    The app only reads it: nothing is copied or uploaded.
-5. If Windows Firewall asks, **allow access** so other devices at home can connect.
 
 Video thumbnails work out of the box, using the video codecs installed in Windows. **Optionally**, install
 [FFmpeg](https://ffmpeg.org/download.html) (`winget install Gyan.FFmpeg`, or put `ffmpeg.exe` next to
@@ -100,9 +99,12 @@ You can also build it yourself from this source code: see [Build from source](#b
 ### Open it on your phone or another PC
 
 1. In the app, click **Ver en otro dispositivo** (view on another device) in the sidebar.
-2. On a **phone**, scan the QR code with the camera. On **another PC**, click **Copiar enlace** (copy link)
+2. Turn on **Permitir el acceso desde otros dispositivos** (allow access from other devices). Until you do, the
+   app only listens on the PC itself. The first time, Windows Firewall asks: allow it on **private networks**, and
+   make sure your home Wi-Fi is set to *Private* in Windows settings (not *Public*).
+3. On a **phone**, scan the QR code with the camera. On **another PC**, click **Copiar enlace** (copy link)
    and open the link in its browser.
-3. That's it: the device stays authorized, so next time just open `http://<your-pc-ip>:3737`.
+4. That's it: the device stays authorized, so next time just open `http://<your-pc-ip>:3737`.
 
 Both devices must be on the same network, and the app must be running on the PC (it can sit in the tray).
 
@@ -142,7 +144,7 @@ My Photos\
 ┌──────────────── Galeria-de-Fotos.exe (Rust) ────────────────┐
 │  Tauri 2 window (WebView2) ──▶ http://127.0.0.1:3737        │
 │                                                             │
-│  axum HTTP server (0.0.0.0:3737) ◀── phone / other PCs      │
+│  axum HTTP server (127.0.0.1:3737; on the LAN when enabled) │
 │   ├─ /api/*        library, categories, trash, move, setup  │
 │   ├─ /thumb/:id    thumbnails (generated & cached on disk)  │
 │   ├─ /view/:id     2048 px previews for remote devices      │
@@ -164,8 +166,15 @@ My Photos\
 ### Security & privacy
 
 - Nothing leaves your network, and there are no accounts, telemetry or cloud.
+- Network access is **off by default**: the server only listens on `127.0.0.1` until you turn it on, and turning
+  it off disconnects every device at once.
 - The PC itself always has access. Other devices need the private key in the QR code or link,
   which is then kept in an HTTP-only cookie. To revoke all devices, delete `token` from `config.json` and restart.
+- Requests are only accepted for `localhost`, IP addresses and the PC's own name, which blocks DNS-rebinding
+  attacks from web pages. Changes must be JSON requests from the app's own pages (no cross-site requests), and every
+  response carries a strict Content-Security-Policy and anti-framing headers.
+- The trash index and `config.json` are written atomically (temporary file + rename), and trash operations are
+  serialised, so the PC and a phone acting at once can't lose track of deleted files.
 - Remote devices can browse, move and send photos to the trash, but they can't change the library folder,
   open files on the PC, or see the QR code.
 - Files are never permanently deleted by the app.
@@ -181,6 +190,7 @@ otherwise in `%LOCALAPPDATA%\GaleriaDeFotos\`. Thumbnails are cached in a `data`
 | `port` | `3737` | Port of the local server; the next free one is used if it's busy |
 | `trashFolderName` | `Papelera` | Name of the trash folder inside the library |
 | `hiddenCategories` | `[]` | Category names shown only in the collapsed "Ocultas" (hidden) section |
+| `lanAccess` | `false` | Whether other devices on the network can connect (the switch in *Ver en otro dispositivo*) |
 | `token` | *(random)* | Private key for other devices |
 | `dataDir` | `data` next to the config | Where thumbnails and previews are cached |
 

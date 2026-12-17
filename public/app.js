@@ -1075,6 +1075,10 @@ async function openRemote() {
   try {
     const r = await api.get('/api/remote');
     list.textContent = '';
+    $('#lan-toggle').checked = r.lan;
+    $('#remote-help').hidden = !r.lan;
+    $('#remote-off').hidden = r.lan;
+    if (!r.lan) return;
     if (!r.urls.length) { list.append(el('p', 'remote', 'No se ha encontrado ninguna conexión wifi o de red en este PC.')); return; }
     state.remoteUrl = r.urls[0].url;
     $('#remote-copy').hidden = false;
@@ -1341,6 +1345,13 @@ function setup() {
   $('#mv-form').onsubmit = (e) => { e.preventDefault(); moveDialog.create(); };
   $('#v-move').onclick = () => viewer.move();
   $('#remote-copy').onclick = copyRemoteLink;
+  $('#lan-toggle').onchange = async (e) => {
+    const on = e.target.checked;
+    e.target.disabled = true;
+    try { await api.post('/api/lan', { on }); } catch (err) { toast(err.message); }
+    e.target.disabled = false;
+    openRemote();
+  };
   addEventListener('resize', () => index.apply());
   $('#btn-back').onclick = () => { location.hash = '#/categorias'; };
   $('#btn-remote').onclick = openRemote;

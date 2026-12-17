@@ -167,7 +167,9 @@
     <div class="modal-card">
       <button class="icon-btn modal-close" id="modal-close"><svg><use href="#i-close"/></svg></button>
       <h2>Ver en el móvil o en otro PC</h2>
-      <p class="muted">Con el móvil: conéctalo a la misma wifi que este PC y escanea el código con la cámara.<br>Con otro PC de casa: copia el enlace y ábrelo en su navegador.</p>
+      <label class="lan-switch"><input type="checkbox" id="lan-toggle" role="switch"><span>Permitir el acceso desde otros dispositivos de esta red</span></label>
+      <p class="muted" id="remote-help">Con el móvil: conéctalo a la misma wifi que este PC y escanea el código con la cámara.<br>Con otro PC de casa: copia el enlace y ábrelo en su navegador.</p>
+      <p class="muted" id="remote-off" hidden>Desactivado: solo este PC puede abrir la Galería. Actívalo cuando quieras verla en el móvil o en otro PC; Windows te preguntará por el firewall la primera vez.</p>
       <div id="remote-list"></div>
       <button class="pill primary remote-copy" id="remote-copy" hidden><svg><use href="#i-copy"/></svg><span>Copiar enlace</span></button>
       <p class="muted small">El código lleva una clave privada: solo entra quien lo escanee. Si Windows pregunta por el firewall, permite el acceso en <b>redes privadas</b>. La Galería tiene que estar abierta en el PC.</p>

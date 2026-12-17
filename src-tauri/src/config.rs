@@ -22,6 +22,8 @@ pub struct Config {
     pub port: u16,
     pub token: String,
     pub hidden: HashSet<String>,
+    /// other devices on the network may connect (off until turned on in "Ver en otro dispositivo")
+    pub lan_access: bool,
 }
 
 impl Config {
@@ -32,13 +34,23 @@ impl Config {
 
     /// The same configuration with another library folder (also saved to config.json).
     pub fn with_root(&self, root: PathBuf) -> Result<Config, String> {
-        let mut map = read_map(&self.file);
-        map.insert("libraryRoot".into(), Value::String(root.to_string_lossy().to_string()));
-        write_map(&self.file, &map)?;
+        self.save("libraryRoot", Value::String(root.to_string_lossy().to_string()))?;
         let mut c = self.clone();
         c.trash_dir = root.join(&c.trash_name);
         c.root = root;
         Ok(c)
+    }
+
+    /// The same configuration with network access turned on or off (also saved to config.json).
+    pub fn with_lan_access(&self, on: bool) -> Result<Config, String> {
+        self.save("lanAccess", Value::Bool(on))?;
+        Ok(Config { lan_access: on, ..self.clone() })
+    }
+
+    fn save(&self, key: &str, value: Value) -> Result<(), String> {
+        let mut map = read_map(&self.file);
+        map.insert(key.into(), value);
+        write_map(&self.file, &map)
     }
 }
 
@@ -75,7 +87,7 @@ fn write_map(file: &Path, map: &Map<String, Value>) -> Result<(), String> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(file, serde_json::to_string_pretty(map).unwrap_or_default()).map_err(|e| e.to_string())
+    crate::library::write_atomic(file, serde_json::to_string_pretty(map).unwrap_or_default().as_bytes())
 }
 
 pub fn load() -> Result<Config, String> {
@@ -90,6 +102,7 @@ pub fn load() -> Result<Config, String> {
         "dataDir": base.join("data").to_string_lossy(),
         "port": 3737,
         "hiddenCategories": [],
+        "lanAccess": false,
     });
     for (k, v) in defaults.as_object().unwrap() {
         if !cfg.contains_key(k) || cfg[k].is_null() {
@@ -122,6 +135,7 @@ pub fn load() -> Result<Config, String> {
         port: cfg.get("port").and_then(Value::as_u64).unwrap_or(3737) as u16,
         token: s("token"),
         hidden,
+        lan_access: cfg.get("lanAccess").and_then(Value::as_bool).unwrap_or(false),
         app_dir,
         file,
     })

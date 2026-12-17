@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use tower::ServiceExt;
 use tower_http::compression::CompressionLayer;
@@ -42,6 +43,10 @@ pub struct AppState {
     pub window_cmd: Mutex<Option<WindowCmd>>,
     /// latest moves between categories (for Undo): number -> (from, to)
     moves: Mutex<(u64, HashMap<u64, Vec<(PathBuf, PathBuf)>>)>,
+    /// other devices may connect right now
+    lan_on: AtomicBool,
+    /// stops the network listener (present while it is running)
+    lan_stop: tokio::sync::Mutex<Option<Arc<tokio::sync::Notify>>>,
 }
 
 pub type St = Arc<AppState>;
@@ -58,6 +63,8 @@ impl AppState {
             port: Mutex::new(0),
             window_cmd: Mutex::new(None),
             moves: Mutex::new((0, HashMap::new())),
+            lan_on: AtomicBool::new(false),
+            lan_stop: tokio::sync::Mutex::new(None),
         })
     }
 }
@@ -135,6 +142,81 @@ fn query_param(req: &Request, name: &str) -> Option<String> {
     })
 }
 
+/// Only names that cannot point somewhere else: localhost, IP addresses and this PC's own name.
+/// Any other Host means a page reached us through a domain it controls (DNS rebinding).
+fn host_allowed(req: &Request) -> bool {
+    let Some(host) = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()) else { return false };
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        // [IPv6]:port
+        match rest.split_once(']') {
+            Some((ip, _)) => return ip.parse::<std::net::Ipv6Addr>().is_ok(),
+            None => return false,
+        }
+    } else {
+        host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host)
+    };
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    if name == "localhost" || name.parse::<std::net::Ipv4Addr>().is_ok() {
+        return true;
+    }
+    match std::env::var("COMPUTERNAME") {
+        Ok(pc) => {
+            let pc = pc.to_ascii_lowercase();
+            name == pc || name == format!("{pc}.local")
+        }
+        Err(_) => false,
+    }
+}
+
+/// Changes must come from the app's own pages: JSON only (other sites cannot send it without asking first)
+/// and, when the browser says where the request comes from, from this same address.
+fn same_origin_write(req: &Request) -> bool {
+    let h = req.headers();
+    let json = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(|v| v.trim().to_ascii_lowercase().starts_with("application/json")).unwrap_or(false);
+    if !json {
+        return false;
+    }
+    if let Some(site) = h.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+        if site != "same-origin" && site != "none" {
+            return false;
+        }
+    }
+    if let Some(origin) = h.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+        if !origin.eq_ignore_ascii_case(&format!("http://{host}")) {
+            return false;
+        }
+    }
+    true
+}
+
+const SECURITY_HEADERS: [(&str, &str); 5] = [
+    ("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"),
+    ("x-frame-options", "DENY"),
+    ("x-content-type-options", "nosniff"),
+    ("referrer-policy", "no-referrer"),
+    ("cross-origin-resource-policy", "same-origin"),
+];
+
+/// Runs before everything else: rejects foreign Host names and cross-site writes, and adds security headers.
+async fn guard(req: Request, next: Next) -> Response {
+    let mut res = if !host_allowed(&req) {
+        (StatusCode::MISDIRECTED_REQUEST, "unknown host").into_response()
+    } else if req.method() != axum::http::Method::GET && req.method() != axum::http::Method::HEAD && !same_origin_write(&req) {
+        (StatusCode::FORBIDDEN, "cross-site request").into_response()
+    } else {
+        next.run(req).await
+    };
+    for (k, v) in SECURITY_HEADERS {
+        res.headers_mut().insert(k, HeaderValue::from_static(v));
+    }
+    res
+}
+
+const LAN_OFF: &str = r#"<!doctype html><meta charset="utf-8"><meta name=viewport content="width=device-width,initial-scale=1">
+<body style="background:#111;color:#eee;font:16px system-ui;display:grid;place-items:center;height:100vh;margin:0;text-align:center;padding:24px">
+<div><h2>Galería de Fotos</h2><p>El acceso desde otros dispositivos está desactivado.<br>Actívalo en el PC, en <b>Ver en otro dispositivo</b>.</p></div>"#;
+
 const NO_ACCESS: &str = r#"<!doctype html><meta charset="utf-8"><meta name=viewport content="width=device-width,initial-scale=1">
 <body style="background:#111;color:#eee;font:16px system-ui;display:grid;place-items:center;height:100vh;margin:0;text-align:center;padding:24px">
 <div><h2>Galería de Fotos</h2><p>Para entrar desde este dispositivo, abre la Galería en el PC,<br>pulsa <b>Ver en otro dispositivo</b> y escanea el código QR.</p></div>"#;
@@ -143,6 +225,9 @@ const NO_ACCESS: &str = r#"<!doctype html><meta charset="utf-8"><meta name=viewp
 async fn auth(State(st): State<St>, req: Request, next: Next) -> Response {
     if is_local(&req) {
         return next.run(req).await;
+    }
+    if !st.lan_on.load(Ordering::SeqCst) {
+        return (StatusCode::FORBIDDEN, Html(LAN_OFF)).into_response();
     }
     let cfg = st.cfg();
     let token = &cfg.token;
@@ -547,6 +632,10 @@ async fn api_remote(State(st): State<St>, req: Request) -> Response {
     if !is_local(&req) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let on = st.lan_on.load(Ordering::SeqCst);
+    if !on {
+        return Json(json!({ "lan": false, "urls": [] })).into_response();
+    }
     let port = *st.port.lock().unwrap();
     let urls: Vec<Value> = lan_addresses()
         .into_iter()
@@ -559,7 +648,54 @@ async fn api_remote(State(st): State<St>, req: Request) -> Response {
             json!({ "name": name, "address": ip, "url": url, "qr": qr })
         })
         .collect();
-    Json(json!({ "urls": urls })).into_response()
+    Json(json!({ "lan": true, "urls": urls })).into_response()
+}
+
+/// Starts or stops listening on the network. Only the PC's own address is open otherwise.
+pub async fn set_lan(st: &St, on: bool) -> Result<(), String> {
+    let mut stop = st.lan_stop.lock().await;
+    if on && stop.is_none() {
+        let port = *st.port.lock().unwrap();
+        // every address but 127.0.0.1, which already has its own listener
+        let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.map_err(|e| e.to_string())?;
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let n2 = notify.clone();
+        let app = router(st.clone());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+                .with_graceful_shutdown(async move { n2.notified().await })
+                .await;
+        });
+        *stop = Some(notify);
+        eprintln!("[galeria] other devices can connect on port {port}");
+    } else if !on {
+        if let Some(n) = stop.take() {
+            n.notify_one();
+            eprintln!("[galeria] network access off");
+        }
+    }
+    st.lan_on.store(on, Ordering::SeqCst);
+    Ok(())
+}
+
+/// PC only: turn access from other devices on or off (remembered for next time).
+async fn api_lan(State(st): State<St>, req: Request) -> Response {
+    if !is_local(&req) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let body: Value = match axum::body::to_bytes(req.into_body(), 1 << 16).await {
+        Ok(b) => serde_json::from_slice(&b).unwrap_or(Value::Null),
+        Err(_) => Value::Null,
+    };
+    let Some(on) = body.get("on").and_then(Value::as_bool) else { return bad_request("missing on") };
+    if let Err(e) = set_lan(&st, on).await {
+        return err500(format!("No se pudo abrir la conexión de red: {e}"));
+    }
+    match st.cfg().with_lan_access(on) {
+        Ok(c) => *st.cfg.write().unwrap() = Arc::new(c),
+        Err(e) => return err500(format!("No se pudo guardar la configuración: {e}")),
+    }
+    Json(json!({ "lan": on })).into_response()
 }
 
 async fn api_status(State(st): State<St>) -> Response {
@@ -593,6 +729,7 @@ pub fn router(st: St) -> Router {
         .route("/window", post(api_window))
         .route("/setup/folder", post(api_setup_folder))
         .route("/remote", get(api_remote))
+        .route("/lan", post(api_lan))
         .route("/status", get(api_status))
         .layer(CompressionLayer::new());
     Router::new()
@@ -602,14 +739,21 @@ pub fn router(st: St) -> Router {
         .route("/view/{id}", get(view))
         .fallback(static_file)
         .layer(middleware::from_fn_with_state(st.clone(), auth))
+        .layer(middleware::from_fn(guard))
         .with_state(st)
 }
 
-/// Opens the port (if it is busy, tries the next ones).
+/// Opens the port on this PC only (if it is busy, tries the next ones). The network comes later, with set_lan.
 pub async fn bind(port: u16) -> std::io::Result<(tokio::net::TcpListener, u16)> {
     let mut last = None;
     for p in port..port + 10 {
-        match tokio::net::TcpListener::bind(("0.0.0.0", p)).await {
+        // Windows lets 127.0.0.1 share a port with a program listening on every address, so check that too
+        // (bind without listen: no firewall prompt)
+        let free = tokio::net::TcpSocket::new_v4().and_then(|s| s.bind(SocketAddr::from(([0, 0, 0, 0], p)))).is_ok();
+        if !free {
+            continue;
+        }
+        match tokio::net::TcpListener::bind(("127.0.0.1", p)).await {
             Ok(l) => return Ok((l, p)),
             Err(e) => last = Some(e),
         }
@@ -625,6 +769,11 @@ pub async fn serve(st: St, listener: tokio::net::TcpListener) {
             let _ = rescan(&st, true).await;
         }
     });
+    if st.cfg().lan_access {
+        if let Err(e) = set_lan(&st, true).await {
+            eprintln!("[galeria] could not open network access: {e}");
+        }
+    }
     if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await {
         eprintln!("[galeria] the server stopped: {e}");
     }

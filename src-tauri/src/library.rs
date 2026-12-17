@@ -410,15 +410,42 @@ pub fn read_manifest(cfg: &Config) -> Vec<TrashEntry> {
         .unwrap_or_default()
 }
 
+/// Serialises every read-modify-write of the trash index (the PC and a phone may act at once).
+static TRASH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn trash_lock() -> std::sync::MutexGuard<'static, ()> {
+    TRASH_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Writes a file so that it is never left half-written: a temporary file first, then a rename over the old one.
+pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let res = (|| {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res.map_err(|e| e.to_string())
+}
+
 fn write_manifest(cfg: &Config, m: &[TrashEntry]) -> Result<(), String> {
     fs::create_dir_all(&cfg.trash_dir).map_err(|e| e.to_string())?;
-    fs::write(manifest_path(cfg), serde_json::to_string_pretty(m).unwrap()).map_err(|e| e.to_string())?;
+    write_atomic(&manifest_path(cfg), serde_json::to_string_pretty(m).unwrap().as_bytes())?;
     let _ = fs::remove_file(legacy_manifest_path(cfg));
     Ok(())
 }
 
 /// Reads the trash (and drops from the index anything no longer in the folder).
 pub fn load_trash(cfg: &Config) -> HashMap<String, Arc<Item>> {
+    let _lock = trash_lock();
     let manifest = read_manifest(cfg);
     let mut out = HashMap::new();
     let mut keep = Vec::new();
@@ -475,6 +502,7 @@ pub struct MoveResult {
 }
 
 pub fn move_to_trash(cfg: &Config, items: Vec<Arc<Item>>) -> Result<MoveResult, String> {
+    let _lock = trash_lock();
     let mut manifest = read_manifest(cfg);
     let mut r = MoveResult { done: vec![], trash_ids: vec![], errors: vec![] };
     for it in items {
@@ -494,6 +522,7 @@ pub fn move_to_trash(cfg: &Config, items: Vec<Arc<Item>>) -> Result<MoveResult, 
 }
 
 pub fn restore_from_trash(cfg: &Config, items: Vec<Arc<Item>>) -> Result<MoveResult, String> {
+    let _lock = trash_lock();
     let mut manifest = read_manifest(cfg);
     let mut r = MoveResult { done: vec![], trash_ids: vec![], errors: vec![] };
     for it in items {
