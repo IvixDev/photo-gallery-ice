@@ -12,7 +12,7 @@ use galeria_core::adapters::thumbs::{video::find_ffmpeg, Thumbs};
 use galeria_core::adapters::timezone::LocalTimeZone;
 use galeria_core::application::access::Access;
 use galeria_core::application::desktop::Desktop;
-use galeria_core::application::gallery::Gallery;
+use galeria_core::application::Services;
 use galeria_core::ports::SettingsStore;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -31,16 +31,16 @@ fn main() {
     let legacy_trash = vec![app_dir.join(&settings.trash_name), store.dir().join(&settings.trash_name)];
     let ffmpeg = find_ffmpeg(std::env::var_os("PATH"), &app_dir, std::env::current_dir().ok().as_deref());
     let thumbs = Arc::new(Thumbs::new(&settings.data_dir, ffmpeg));
-    let gallery = Arc::new(Gallery::new(Arc::new(StdFileStore), Arc::new(LocalTimeZone::new()), store, thumbs, settings, legacy_trash));
+    let services = Services::new(Arc::new(StdFileStore), Arc::new(LocalTimeZone::new()), store, thumbs, settings, legacy_trash);
     let desk = Arc::new(Desktop::new(Arc::new(Explorer)));
-    let ctx = Http::new(gallery, Arc::new(Access::new()), desk);
+    let ctx = Http::new(services, Arc::new(Access::new()), desk);
 
     // Server only, no window: galeria.exe --server
     if std::env::args().any(|a| a == "--server") {
         ctx.desktop.set_picker(Arc::new(DialogPicker));
         let rt = tokio::runtime::Runtime::new().unwrap_or_else(|e| fatal(&e.to_string()));
         rt.block_on(async {
-            let (listener, port) = http::bind(ctx.gallery.settings().port).await.unwrap_or_else(|e| fatal(&e.to_string()));
+            let (listener, port) = http::bind(ctx.library.settings().port).await.unwrap_or_else(|e| fatal(&e.to_string()));
             ctx.set_port(port);
             eprintln!("[galeria] listening on http://127.0.0.1:{port}");
             http::serve(ctx, listener).await;

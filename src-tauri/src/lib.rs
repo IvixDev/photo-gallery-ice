@@ -6,7 +6,7 @@
 //!   adapters::http, adapters::desktop      (inbound: web server, window and tray)
 //!                  │
 //!                  ▼
-//!   application  (use cases: Gallery, Access, Desktop)
+//!   application  (LibraryService, TrashService, Organizer over LibraryState; Access, Desktop)
 //!                  │ uses
 //!                  ▼
 //!   domain       (pure rules: dates, folder names, catalog)      ports (traits)

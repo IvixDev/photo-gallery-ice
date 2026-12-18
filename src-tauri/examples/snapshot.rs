@@ -13,6 +13,11 @@ fn main() {
     let root = PathBuf::from(args.next().expect("a folder"));
     let s = Settings { root: root.clone(), hidden: args.map(|a| norm(&a)).collect(), ..Settings::default() };
     let entries = StdFileStore.list_media(&root).expect("readable folder");
-    let lib = catalog::build(&root, entries, &s.trash_name, &LocalTimeZone::new());
+    let tz = LocalTimeZone::new();
+    let lib = catalog::build(&root, &entries, &s.trash_name, &tz);
+    // how long a rebuild in memory takes (what every deletion, restore or move costs)
+    let t = std::time::Instant::now();
+    let again = catalog::build(&root, &entries, &s.trash_name, &tz);
+    eprintln!("{} files, rebuilt in memory in {} ms", again.items.len(), t.elapsed().as_millis());
     println!("{}", dto::library(&lib, &s, true));
 }

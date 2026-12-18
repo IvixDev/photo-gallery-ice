@@ -1,7 +1,8 @@
 //! /api/*: the library, the trash, moving between categories, and PC-only actions.
 use super::security::is_local;
 use super::{blocking, dto, Ctx};
-use crate::application::gallery::{Destination, Error, Failures};
+use crate::application::organizer::Destination;
+use crate::application::{Error, Failures};
 use crate::domain::naming::Kind;
 use axum::extract::{Path as UrlPath, Request, State};
 use axum::http::StatusCode;
@@ -46,7 +47,7 @@ async fn json_body(req: Request) -> Value {
 }
 
 async fn ensure_scanned(ctx: &Ctx) -> Result<(), Response> {
-    let g = ctx.gallery.clone();
+    let g = ctx.library.clone();
     blocking(move || g.rescan(true)).await?.map_err(err500)
 }
 
@@ -55,18 +56,18 @@ pub async fn library(State(ctx): State<Ctx>, req: Request) -> Response {
         return r;
     }
     let local = is_local(&req);
-    let s = ctx.gallery.settings();
-    if !ctx.gallery.has_library() {
+    let s = ctx.library.settings();
+    if !ctx.library.has_library() {
         return Json(json!({ "setup": true, "local": local, "missing": (!s.root.as_os_str().is_empty()).then(|| s.root.to_string_lossy().to_string()) })).into_response();
     }
-    Json(ctx.gallery.read(|lib| dto::library(lib, &s, local))).into_response()
+    Json(ctx.library.read(|lib| dto::library(lib, &s, local))).into_response()
 }
 
 pub async fn category(State(ctx): State<Ctx>, UrlPath(id): UrlPath<String>) -> Response {
     if let Err(r) = ensure_scanned(&ctx).await {
         return r;
     }
-    ctx.gallery
+    ctx.library
         .read(|lib| {
             lib.categories.iter().find(|c| c.id == id).map(|c| {
                 Json(json!({
@@ -80,16 +81,16 @@ pub async fn category(State(ctx): State<Ctx>, UrlPath(id): UrlPath<String>) -> R
 }
 
 pub async fn rescan(State(ctx): State<Ctx>) -> Response {
-    let g = ctx.gallery.clone();
+    let g = ctx.library.clone();
     match blocking(move || g.rescan(false)).await {
-        Ok(Ok(())) => Json(json!({ "ok": true, "total": ctx.gallery.read(|l| l.items.len()) })).into_response(),
+        Ok(Ok(())) => Json(json!({ "ok": true, "total": ctx.library.read(|l| l.items.len()) })).into_response(),
         Ok(Err(e)) => err500(e),
         Err(r) => r,
     }
 }
 
 pub async fn item(State(ctx): State<Ctx>, UrlPath(id): UrlPath<String>) -> Response {
-    ctx.gallery
+    ctx.library
         .read(|lib| {
             let it = lib.lookup(&id)?;
             let rel = it.original_rel.as_deref().unwrap_or(&it.rel);
@@ -113,8 +114,8 @@ pub async fn trash_list(State(ctx): State<Ctx>, req: Request) -> Response {
         return r;
     }
     let local = is_local(&req);
-    let folder = ctx.gallery.trash_dir().filter(|_| local).map(|d| d.to_string_lossy().to_string());
-    ctx.gallery.read(|lib| {
+    let folder = ctx.trash.dir().filter(|_| local).map(|d| d.to_string_lossy().to_string());
+    ctx.library.read(|lib| {
         let mut list: Vec<_> = lib.trash.values().cloned().collect();
         list.sort_by(|a, b| b.deleted_at.cmp(&a.deleted_at).then(b.taken.cmp(&a.taken)));
         Json(json!({
@@ -127,7 +128,7 @@ pub async fn trash_list(State(ctx): State<Ctx>, req: Request) -> Response {
 
 pub async fn trash(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Response {
     let ids = ids_from(&body);
-    let g = ctx.gallery.clone();
+    let g = ctx.trash.clone();
     match blocking(move || g.move_to_trash(&ids)).await {
         Ok(Ok(r)) => Json(json!({ "moved": r.moved, "trashIds": r.trash_ids, "errors": failures(&r.errors), "trashCount": r.trash_count })).into_response(),
         Ok(Err(e)) => err500(e),
@@ -137,7 +138,7 @@ pub async fn trash(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Response 
 
 pub async fn restore(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Response {
     let ids = ids_from(&body);
-    let g = ctx.gallery.clone();
+    let g = ctx.trash.clone();
     match blocking(move || g.restore(&ids)).await {
         Ok(Ok(r)) => Json(json!({ "restored": r.restored, "errors": failures(&r.errors), "trashCount": r.trash_count })).into_response(),
         Ok(Err(e)) => err500(e),
@@ -155,7 +156,7 @@ pub async fn move_items(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Resp
             id => Destination::Category(id.to_string()),
         },
     };
-    let g = ctx.gallery.clone();
+    let g = ctx.organizer.clone();
     match blocking(move || g.move_items(&ids, dest)).await {
         Ok(Ok(r)) => Json(json!({
             "moved": r.moved,
@@ -171,7 +172,7 @@ pub async fn move_items(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Resp
 
 pub async fn move_undo(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Response {
     let Some(n) = body.get("undo").and_then(Value::as_u64) else { return bad_request("missing undo") };
-    let g = ctx.gallery.clone();
+    let g = ctx.organizer.clone();
     match blocking(move || g.undo(n)).await {
         Ok(Ok((done, errors))) => Json(json!({ "restored": done, "errors": errors })).into_response(),
         Ok(Err(e)) => app_error(e),
@@ -186,12 +187,11 @@ pub async fn open(State(ctx): State<Ctx>, req: Request) -> Response {
     }
     let body = json_body(req).await;
     if body.get("what").and_then(Value::as_str) == Some("trash") {
-        let Some(dir) = ctx.gallery.trash_dir().filter(|_| ctx.gallery.has_library()) else { return not_found() };
-        let _ = std::fs::create_dir_all(&dir);
+        let Some(dir) = ctx.trash.folder_to_open() else { return not_found() };
         ctx.desktop.open(&dir);
         return Json(json!({ "ok": true })).into_response();
     }
-    let find = |k: &str| body.get(k).and_then(Value::as_str).and_then(|id| ctx.gallery.lookup(id));
+    let find = |k: &str| body.get(k).and_then(Value::as_str).and_then(|id| ctx.library.lookup(id));
     if let Some(it) = find("id") {
         ctx.desktop.open(&it.full);
     } else if let Some(it) = find("reveal") {
@@ -220,9 +220,9 @@ pub async fn setup_folder(State(ctx): State<Ctx>, req: Request) -> Response {
         }
     };
     let Some(root) = chosen else { return Json(json!({ "cancelled": true })).into_response() };
-    let g = ctx.gallery.clone();
+    let g = ctx.library.clone();
     match blocking(move || g.set_root(root)).await {
-        Ok(Ok(total)) => Json(json!({ "ok": true, "root": ctx.gallery.settings().root.to_string_lossy(), "total": total })).into_response(),
+        Ok(Ok(total)) => Json(json!({ "ok": true, "root": ctx.library.settings().root.to_string_lossy(), "total": total })).into_response(),
         Ok(Err(e)) => app_error(e),
         Err(r) => r,
     }
@@ -240,5 +240,5 @@ pub async fn window(State(ctx): State<Ctx>, req: Request) -> Response {
 }
 
 pub async fn status(State(ctx): State<Ctx>) -> Response {
-    Json(ctx.gallery.thumbnail_status()).into_response()
+    Json(ctx.library.thumbnail_status()).into_response()
 }

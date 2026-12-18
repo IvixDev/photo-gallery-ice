@@ -3,7 +3,7 @@
 use super::naming::Kind;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -72,22 +72,6 @@ pub struct Library {
 }
 
 impl Library {
-    /// Drops items from the index (after moving them to the trash), without rescanning.
-    pub fn remove(&mut self, ids: &[String]) {
-        for id in ids {
-            self.items.remove(id);
-        }
-        let gone: HashSet<&String> = ids.iter().collect();
-        for g in &mut self.timeline {
-            g.items.retain(|i| !gone.contains(&i.id));
-        }
-        self.timeline.retain(|g| !g.items.is_empty());
-        for c in &mut self.categories {
-            c.items.retain(|i| !gone.contains(&i.id));
-        }
-        self.categories.retain(|c| !c.items.is_empty());
-    }
-
     /// An item of the library or of the trash.
     pub fn lookup(&self, id: &str) -> Option<Arc<Item>> {
         self.items.get(id).or_else(|| self.trash.get(id)).cloned()

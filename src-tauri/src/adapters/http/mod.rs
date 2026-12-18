@@ -8,7 +8,10 @@ pub mod security;
 
 use crate::application::access::Access;
 use crate::application::desktop::Desktop;
-use crate::application::gallery::Gallery;
+use crate::application::library::LibraryService;
+use crate::application::organizer::Organizer;
+use crate::application::trash::TrashService;
+use crate::application::Services;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{middleware, Router};
@@ -18,7 +21,9 @@ use std::sync::Arc;
 use tower_http::compression::CompressionLayer;
 
 pub struct Http {
-    pub gallery: Arc<Gallery>,
+    pub library: Arc<LibraryService>,
+    pub trash: Arc<TrashService>,
+    pub organizer: Arc<Organizer>,
     pub access: Arc<Access>,
     pub desktop: Arc<Desktop>,
     port: AtomicU16,
@@ -29,8 +34,9 @@ pub struct Http {
 pub type Ctx = Arc<Http>;
 
 impl Http {
-    pub fn new(gallery: Arc<Gallery>, access: Arc<Access>, desktop: Arc<Desktop>) -> Ctx {
-        Arc::new(Http { gallery, access, desktop, port: AtomicU16::new(0), lan_stop: tokio::sync::Mutex::new(None) })
+    pub fn new(services: Services, access: Arc<Access>, desktop: Arc<Desktop>) -> Ctx {
+        let Services { library, trash, organizer } = services;
+        Arc::new(Http { library, trash, organizer, access, desktop, port: AtomicU16::new(0), lan_stop: tokio::sync::Mutex::new(None) })
     }
 
     pub fn port(&self) -> u16 {
@@ -122,12 +128,12 @@ pub async fn set_lan(ctx: &Ctx, on: bool) -> Result<(), String> {
 pub async fn serve(ctx: Ctx, listener: tokio::net::TcpListener) {
     let app = router(ctx.clone());
     {
-        let g = ctx.gallery.clone();
+        let g = ctx.library.clone();
         tokio::task::spawn_blocking(move || {
             let _ = g.rescan(true);
         });
     }
-    if ctx.gallery.settings().lan_access {
+    if ctx.library.settings().lan_access {
         if let Err(e) = set_lan(&ctx, true).await {
             eprintln!("[galeria] could not open network access: {e}");
         }

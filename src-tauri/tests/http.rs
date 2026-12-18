@@ -23,7 +23,7 @@ struct Server {
 
 fn server() -> Server {
     let f = fixture(&["2024/03 - Marzo/IMG_20240305_101010.jpg"]);
-    let ctx = Http::new(f.gallery.clone(), Arc::new(Access::new()), Arc::new(Desktop::new(Arc::new(Explorer))));
+    let ctx = Http::new(f.s.clone(), Arc::new(Access::new()), Arc::new(Desktop::new(Arc::new(Explorer))));
     ctx.set_port(3737);
     Server { _f: f, ctx }
 }

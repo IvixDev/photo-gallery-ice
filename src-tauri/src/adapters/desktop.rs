@@ -49,7 +49,7 @@ pub fn run(ctx: Ctx) {
         // If it is already running, a second launch just shows the window
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .setup(move |app| {
-            let (listener, port) = tauri::async_runtime::block_on(http::bind(ctx.gallery.settings().port))
+            let (listener, port) = tauri::async_runtime::block_on(http::bind(ctx.library.settings().port))
                 .unwrap_or_else(|e| fatal(&format!("No se pudo arrancar el servidor: {e}")));
             ctx.set_port(port);
             ctx.desktop.set_window(Arc::new(Window(app.handle().clone())));
@@ -87,8 +87,7 @@ pub fn run(ctx: Ctx) {
                 .on_menu_event(move |app, ev| match ev.id().as_ref() {
                     "open" => show_main(app),
                     "trash" => {
-                        if let Some(dir) = ctx_tray.gallery.trash_dir().filter(|_| ctx_tray.gallery.has_library()) {
-                            let _ = std::fs::create_dir_all(&dir);
+                        if let Some(dir) = ctx_tray.trash.folder_to_open() {
                             ctx_tray.desktop.open(&dir);
                         }
                     }

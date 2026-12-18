@@ -21,6 +21,8 @@ use tokio::sync::oneshot;
 pub const THUMB_SIZE: u32 = 360;
 pub const PREVIEW_SIZE: u32 = 2048;
 const WORKERS: usize = 3;
+/// 2048 px versions made at the same time (each one holds a whole photo in memory)
+const PREVIEWS: usize = 2;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -71,6 +73,7 @@ struct Inner {
     running: AtomicUsize,
     bg: Mutex<Background>,
     bg_done: AtomicUsize,
+    previews: tokio::sync::Semaphore,
 }
 
 #[derive(Clone)]
@@ -101,6 +104,7 @@ impl Thumbs {
             running: AtomicUsize::new(0),
             bg: Mutex::new(Background { pending: VecDeque::new(), start_after: Instant::now(), total: 0 }),
             bg_done: AtomicUsize::new(0),
+            previews: tokio::sync::Semaphore::new(PREVIEWS),
         }));
         for n in 0..WORKERS {
             let t2 = t.clone();
@@ -211,7 +215,13 @@ impl Thumbnailer for Thumbs {
 
     fn preview(&self, it: Arc<Item>) -> BoxFuture<Result<PathBuf, String>> {
         let out = Self::path_in(&self.0.preview_dir, &it.thumb_key);
+        let me = self.clone();
         Box::pin(async move {
+            if out.exists() {
+                return Ok(out);
+            }
+            // a request that is given up on while waiting here never starts
+            let _turn = me.0.previews.acquire().await.map_err(|e| e.to_string())?;
             if out.exists() {
                 return Ok(out);
             }

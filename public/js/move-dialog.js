@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { state } from './state.js';
 import { toast } from './toast.js';
-import { $, el, icon, thumbUrl } from './util.js';
+import { $, el, icon, plural, thumbUrl } from './util.js';
 import { refreshAll } from './views.js';
 
 /* ================================================================ Move to a category */

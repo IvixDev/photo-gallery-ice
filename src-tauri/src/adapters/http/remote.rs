@@ -66,7 +66,7 @@ pub async fn lan(State(ctx): State<Ctx>, req: Request) -> Response {
     if let Err(e) = set_lan(&ctx, on).await {
         return err500(format!("No se pudo abrir la conexión de red: {e}"));
     }
-    if let Err(e) = ctx.gallery.set_lan_access(on) {
+    if let Err(e) = ctx.library.set_lan_access(on) {
         return err500(format!("No se pudo guardar la configuración: {e}"));
     }
     Json(json!({ "lan": on })).into_response()

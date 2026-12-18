@@ -18,3 +18,5 @@ node_modules/
 Papelera/
 .trash.json
 *.tmp
+test-results/
+playwright-report/

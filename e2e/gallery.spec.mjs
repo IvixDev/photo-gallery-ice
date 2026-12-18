@@ -1,0 +1,191 @@
+// The app as it is used on the PC: timeline, filter, categories, viewer, trash, moving and
+// undo, and the "Ver en otro dispositivo" window. Every test leaves the library as it found it.
+import { test as base, expect } from '@playwright/test';
+
+/** Fails the test if the page throws or the Content-Security-Policy blocks anything. */
+const test = base.extend({
+  page: async ({ page }, use) => {
+    const problems = [];
+    page.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
+    page.on('console', (m) => {
+      if (/Content Security Policy|Refused to/i.test(m.text())) problems.push(`CSP: ${m.text()}`);
+    });
+    await use(page);
+    expect(problems, problems.join('\n')).toEqual([]);
+  },
+});
+
+const toast = (page) => page.locator('#toast-text');
+const cell = (page, i) => page.locator(`#view-photos .cell[data-i="${i}"]`);
+
+async function openPhotos(page) {
+  await page.goto('/#/fotos');
+  await expect(page.locator('#view-sub')).toHaveText('4 elementos');
+}
+
+/** Opens the viewer on the n-th item of the timeline and checks it is the expected file. */
+async function openViewer(page, i, name) {
+  await cell(page, i).click();
+  await expect(page.locator('#viewer')).toBeVisible();
+  await expect(page.locator('#v-name')).toHaveText(name);
+}
+
+test('the timeline, its counts and the security headers', async ({ page, request }) => {
+  await openPhotos(page);
+  await expect(page.locator('#lib-stats')).toHaveText('7 elementos en total · 4 en la cronología (1 vídeo)');
+  await expect(page.locator('#view-photos .cell')).toHaveCount(4);
+  // the months of the side index
+  await expect(page.locator('#index')).toBeVisible();
+  await expect(page.locator('#index-list')).toContainText('2024');
+  await expect(page.locator('#index-list')).toContainText('Marzo');
+  // a thumbnail is really generated
+  const thumb = await request.get(await cell(page, 1).locator('img').getAttribute('src'));
+  expect(thumb.status()).toBe(200);
+  expect(thumb.headers()['content-type']).toContain('image/jpeg');
+  const res = await request.get('/');
+  expect(res.headers()['content-security-policy']).toContain("script-src 'self'");
+  expect(res.headers()['x-frame-options']).toBe('DENY');
+});
+
+test('the photos / videos filter', async ({ page }) => {
+  await openPhotos(page);
+  await page.locator('#filter button[data-f="video"]').click();
+  await expect(page.locator('#view-sub')).toHaveText('1 vídeo');
+  await page.locator('#filter button[data-f="image"]').click();
+  await expect(page.locator('#view-sub')).toHaveText('3 fotos');
+  await page.locator('#filter button[data-f="all"]').click();
+  await expect(page.locator('#view-sub')).toHaveText('4 elementos');
+});
+
+test('categories, with the hidden ones collapsed', async ({ page }) => {
+  await page.goto('/#/categorias');
+  const list = page.locator('#cat-list');
+  await expect(list.locator('.cat')).toHaveCount(2);
+  await expect(list).toContainText('Favoritas');
+  await expect(list).toContainText('Roma');
+  await expect(list).not.toContainText('Privadas');
+  await expect(page.locator('.cat-toggle')).toContainText('Ocultas');
+  await page.locator('.cat-toggle').click();
+  await expect(list).toContainText('Privadas');
+  await page.locator('.cat-toggle').click();
+  await list.locator('.cat', { hasText: 'Roma' }).click();
+  await expect(page.locator('#view-title')).toHaveText('Roma');
+  await expect(page.locator('#view-sub')).toHaveText('Julio 2024 · 1 elemento');
+  await page.locator('#btn-back').click();
+  await expect(page).toHaveURL(/#\/categorias$/);
+});
+
+test('the viewer: keys, information and closing', async ({ page }) => {
+  await openPhotos(page);
+  await openViewer(page, 1, 'IMG_20240306_101010.png');
+  await expect(page.locator('#v-date')).toContainText('6 mar 2024');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#v-name')).toHaveText('IMG_20240305_101010.png');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('#v-name')).toHaveText('IMG_20240306_101010.png');
+  await page.keyboard.press('i');
+  await expect(page.locator('#v-info')).toBeVisible();
+  await expect(page.locator('#v-info')).toContainText('2024');
+  await page.keyboard.press('i');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#viewer')).toBeHidden();
+});
+
+test('send to the trash and undo from the message', async ({ page }) => {
+  await openPhotos(page);
+  await openViewer(page, 2, 'IMG_20240305_101010.png');
+  await page.keyboard.press('Delete');
+  await expect(toast(page)).toHaveText('1 elemento movido a la papelera');
+  await page.locator('#toast-action').click();
+  await expect(toast(page)).toHaveText('Hecho, se ha deshecho');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#view-sub')).toHaveText('4 elementos');
+  await expect(page.locator('#trash-count')).toHaveText('');
+});
+
+test('the trash view: restore puts the photo back', async ({ page }) => {
+  await openPhotos(page);
+  // select with Ctrl+click, then the Delete key
+  await cell(page, 3).click({ modifiers: ['Control'] });
+  await expect(page.locator('#sel-count')).toHaveText('1 seleccionado');
+  await page.keyboard.press('Delete');
+  await expect(toast(page)).toHaveText('1 elemento movido a la papelera');
+  await expect(page.locator('#trash-count')).toHaveText('1');
+  await expect(page.locator('#view-sub')).toHaveText('3 elementos');
+
+  await page.locator('a[href="#/papelera"]').first().click();
+  await expect(page.locator('#view-title')).toHaveText('Papelera');
+  await expect(page.locator('#view-sub')).toHaveText('1 elemento');
+  await page.locator('#view-trash .cell').first().click();
+  await expect(page.locator('#v-name')).toHaveText('IMG_20231224_200000.png');
+  await page.keyboard.press('Delete'); // in the trash, Delete restores
+  await expect(toast(page)).toHaveText('1 elemento restaurado a su carpeta');
+  await expect(page.locator('#view-trash .g-empty')).toContainText('La papelera está vacía');
+  await page.locator('a[href="#/fotos"]').first().click();
+  await expect(page.locator('#view-sub')).toHaveText('4 elementos');
+});
+
+test('move to a new event, see it in categories, then undo', async ({ page }) => {
+  await openPhotos(page);
+  await openViewer(page, 1, 'IMG_20240306_101010.png');
+  await page.keyboard.press('m');
+  await expect(page.locator('#move-dialog')).toBeVisible();
+  await page.locator('.mv-row.new').click();
+  await page.locator('#mv-name').fill('Cumpleaños');
+  await page.locator('#mv-kind button[data-k="event"]').click();
+  await page.locator('#mv-form button[type="submit"]').click();
+  await expect(toast(page)).toHaveText('1 elemento movido a Cumpleaños');
+  await page.locator('#toast-action').click();
+  await expect(toast(page)).toHaveText('Hecho, se ha deshecho');
+  await page.keyboard.press('Escape');
+
+  // the same move, kept this time, then taken out of the category again
+  await openViewer(page, 1, 'IMG_20240306_101010.png');
+  await page.keyboard.press('m');
+  await page.locator('.mv-row.new').click();
+  await page.locator('#mv-name').fill('Cumpleaños');
+  await page.locator('#mv-form button[type="submit"]').click();
+  await expect(toast(page)).toHaveText('1 elemento movido a Cumpleaños');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#view-sub')).toHaveText('3 elementos');
+  await page.goto('/#/categorias');
+  await page.locator('#cat-list .cat', { hasText: 'Cumpleaños' }).click();
+  await expect(page.locator('#view-sub')).toHaveText('Marzo 2024 · 1 elemento');
+  await page.locator('#view-category .cell').first().click({ modifiers: ['Control'] });
+  await page.locator('#sel-out').click();
+  await expect(toast(page)).toHaveText('1 elemento devuelto a Fotos y vídeos');
+  await page.goto('/#/fotos');
+  await expect(page.locator('#view-sub')).toHaveText('4 elementos');
+});
+
+test('invalid category names are explained, not applied', async ({ page }) => {
+  await openPhotos(page);
+  await openViewer(page, 1, 'IMG_20240306_101010.png');
+  await page.keyboard.press('m');
+  await page.locator('.mv-row.new').click();
+  await page.locator('#mv-name').fill('Papelera');
+  await page.locator('#mv-kind button[data-k="collection"]').click();
+  await page.locator('#mv-form button[type="submit"]').click();
+  await expect(page.locator('#mv-error')).not.toBeEmpty();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#move-dialog')).toBeHidden();
+});
+
+test('"Ver en otro dispositivo" warns that it is for home use', async ({ page }) => {
+  await openPhotos(page);
+  await page.locator('#btn-remote').click();
+  await expect(page.locator('#modal')).toBeVisible();
+  await expect(page.locator('.home-only')).toContainText('Pensado para casa');
+  // network access stays off in the tests (turning it on would open the port to the network)
+  await expect(page.locator('#lan-toggle')).not.toBeChecked();
+  await expect(page.locator('#remote-off')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#modal')).toBeHidden();
+});
+
+test('reading the disk again', async ({ page }) => {
+  await openPhotos(page);
+  await page.locator('#btn-rescan').click();
+  await expect(toast(page)).toHaveText('Biblioteca actualizada');
+  await expect(page.locator('#view-sub')).toHaveText('4 elementos');
+});

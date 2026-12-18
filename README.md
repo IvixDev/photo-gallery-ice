@@ -88,12 +88,23 @@ people yet. It's the usual case for new open-source projects, not a sign that an
 | **Google Chrome** | In the downloads list, **Keep** (or **Keep dangerous file**) |
 | **Windows SmartScreen** (when you run it) | **More info** → **Run anyway** |
 
-To check that your copy is exactly the one published here, compare its SHA-256 with the one in the
-[release notes](https://github.com/IvixDev/photo-gallery-ice/releases/latest):
+Each release is built by GitHub Actions from this repository and signed by GitHub
+([build provenance](https://docs.github.com/actions/security-guides/using-artifact-attestations)). With the
+[GitHub CLI](https://cli.github.com/) you can check that your download is exactly what GitHub built from this code:
+
+```powershell
+gh attestation verify .\Galeria-de-Fotos.exe -R IvixDev/photo-gallery-ice
+```
+
+Or compare its SHA-256 with the `.sha256` file attached to the
+[release](https://github.com/IvixDev/photo-gallery-ice/releases/latest):
 
 ```powershell
 Get-FileHash .\Galeria-de-Fotos.exe -Algorithm SHA256
 ```
+
+This signature proves where the file comes from, but it isn't a Windows code-signing certificate, so the
+warnings above still appear.
 
 You can also build it yourself from this source code: see [Build from source](#build-from-source).
 
@@ -163,8 +174,10 @@ front end can be added without touching the rules of the library:
             └──────────────────┬───────────────────────┘
                                ▼
             ┌──────────── application ─────────────────┐
-            │  Gallery: scan, trash, restore, move,    │
-            │           undo, thumbnails               │
+            │  LibraryService: read folder, settings   │
+            │  TrashService:   trash, restore          │
+            │  Organizer:      move, undo              │
+            │    └─ share LibraryState (in memory)     │
             │  Access: per-launch key, network switch  │
             └──────┬─────────────────────────┬─────────┘
                    ▼                         ▼ ports (traits)
@@ -179,7 +192,10 @@ front end can be added without touching the rules of the library:
 
 - **domain** is plain Rust with no I/O, including its own calendar and time-zone arithmetic (no date crate).
 - **application** only talks to the outside through the traits in `ports.rs`, so it's tested against a
-  temporary folder with fakes for the rest.
+  temporary folder with fakes for the rest. Its three services share `LibraryState`, the library in memory:
+  the folder is read from disk once (at startup, after choosing another folder, or with **Volver a leer el
+  disco**); deleting, restoring and moving only look at the files involved and rebuild the timeline in memory
+  (about 50 ms for 23,000 files). Files added outside the app appear after **Volver a leer el disco**.
 - **main.rs** is the composition root: it builds the adapters and hands them to the application.
 
 | Route | |
@@ -211,8 +227,9 @@ front end can be added without touching the rules of the library:
 - Requests are only accepted for `localhost`, IP addresses and the PC's own name, which blocks DNS-rebinding
   attacks from web pages. Changes must be JSON requests from the app's own pages (no cross-site requests), and every
   response carries a strict Content-Security-Policy and anti-framing headers.
-- The trash index and `config.json` are written atomically (temporary file + rename), and trash operations are
-  serialised, so the PC and a phone acting at once can't lose track of deleted files.
+- The trash index and `config.json` are written atomically (temporary file + rename). Everything that moves files or
+  reads the whole disk runs one at a time, so the PC and a phone acting at once can't overwrite a photo or lose track
+  of it. A damaged trash index is set aside, never overwritten.
 - Remote devices can browse, move and send photos to the trash, but they can't change the library folder,
   open files on the PC, or see the QR code.
 - Files are never permanently deleted by the app. Paths read from the trash index are checked, so a tampered
@@ -253,13 +270,15 @@ http://127.0.0.1:3737 in a browser. The `GALERIA_CONFIG` environment variable po
 `config.json`, which is handy for test libraries.
 
 ```
+e2e/                    tests of the web UI (Playwright)
 public/                 web UI: index.html, styles.css, js/ (ES modules)
 src-tauri/src/
   main.rs               composition root: builds everything and starts the window or the server
   lib.rs                the crate's map
   domain/               time.rs, naming.rs, model.rs, catalog.rs (pure, unit tested)
   ports.rs              the traits the application needs from the outside
-  application/          gallery.rs (use cases), access.rs (key), desktop.rs, settings.rs
+  application/          library.rs, trash.rs, organizer.rs (the services), state.rs (library in memory),
+                        access.rs (key), desktop.rs, settings.rs
   adapters/
     http/               router, security (Host, origin, key), api, files, remote access
     desktop.rs          Tauri window and tray
@@ -273,12 +292,23 @@ src-tauri/tests/        integration tests (trash, moves, HTTP security)
 
 ### Tests and releases
 
+- **Rust** (`src-tauri/src` and `src-tauri/tests`): the domain rules, the three services against a temporary
+  folder (including a check that no operation reads the whole folder again and that what's in memory always
+  matches the disk), and the HTTP security layer.
+- **Web UI** (`e2e/`, [Playwright](https://playwright.dev/) in Microsoft Edge): the real server on a generated
+  library, on a PC and a phone screen. Timeline, filter, categories, viewer, swipes, trash, moving, undo, and
+  that the Content-Security-Policy blocks nothing.
+
 ```powershell
 cd src-tauri
 cargo test --release
+cargo build --release
+cd ..
+npm ci
+npm run test:e2e
 ```
 
-GitHub Actions runs the tests and a release build on every push. Pushing a version tag (`v1.2.0`) builds
+GitHub Actions runs both on every push, then a release build. Pushing a version tag (`v1.2.0`) builds
 the `.exe` on GitHub's machines and attaches it to a release with its SHA-256 and a signed
 [build provenance](https://docs.github.com/actions/security-guides/using-artifact-attestations), so you can
 check that a download was built from this repository:

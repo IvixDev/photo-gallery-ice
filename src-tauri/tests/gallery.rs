@@ -1,7 +1,8 @@
 //! The use cases against a real temporary folder: trash, restore, moves and undo.
 mod common;
 use common::{fixture, touch};
-use galeria_core::application::gallery::{Destination, Error};
+use galeria_core::application::organizer::Destination;
+use galeria_core::application::Error;
 use galeria_core::domain::naming::Kind;
 use std::sync::Arc;
 
@@ -11,7 +12,7 @@ const B: &str = "2024/03 - Marzo/IMG_20240306_101010.jpg";
 #[test]
 fn trash_is_inside_the_library_and_restore_puts_files_back() {
     let f = fixture(&[A, B]);
-    let r = f.gallery.move_to_trash(&[f.id(A)]).unwrap();
+    let r = f.s.trash.move_to_trash(&[f.id(A)]).unwrap();
     assert_eq!((r.moved.len(), r.errors.len(), r.trash_count), (1, 0, 1));
     assert!(!f.root.join(A).exists());
     assert_eq!(f.trash, f.root.join("Papelera"));
@@ -19,43 +20,43 @@ fn trash_is_inside_the_library_and_restore_puts_files_back() {
     assert!(!f.app_trash.exists(), "nothing is created next to the app");
     assert_eq!(f.index().len(), 1);
     // the trash never shows up in the timeline or as a category
-    f.gallery.rescan(false).unwrap();
-    assert_eq!(f.gallery.read(|l| (l.items.len(), l.categories.len(), l.trash.len())), (1, 0, 1));
+    f.s.library.rescan(false).unwrap();
+    assert_eq!(f.s.library.read(|l| (l.items.len(), l.categories.len(), l.trash.len())), (1, 0, 1));
 
-    let r = f.gallery.restore(&f.trash_ids()).unwrap();
+    let r = f.s.trash.restore(&f.trash_ids()).unwrap();
     assert_eq!((r.restored.len(), r.errors.len(), r.trash_count), (1, 0, 0));
     assert!(f.root.join(A).exists());
     assert_eq!(f.index().len(), 0);
     assert_eq!(f.files_in_trash(), 0);
     assert!(!f.trash.join("2024").exists(), "empty folders in the trash are removed");
-    assert_eq!(f.gallery.read(|l| l.items.len()), 2);
+    assert_eq!(f.s.library.read(|l| l.items.len()), 2);
 }
 
 #[test]
 fn each_library_has_its_own_trash() {
     let f = fixture(&[A]);
-    f.gallery.move_to_trash(&[f.id(A)]).unwrap();
+    f.s.trash.move_to_trash(&[f.id(A)]).unwrap();
     let other = f.root.parent().unwrap().join("Otra");
     common::touch(&other.join("otra.jpg"));
-    f.gallery.set_root(other.clone()).unwrap();
+    f.s.library.set_root(other.clone()).unwrap();
     assert_eq!(f.trash_ids().len(), 0);
-    assert_eq!(f.gallery.trash_dir(), Some(other.join("Papelera")));
-    f.gallery.set_root(f.root.clone()).unwrap();
+    assert_eq!(f.s.trash.dir(), Some(other.join("Papelera")));
+    f.s.library.set_root(f.root.clone()).unwrap();
     assert_eq!(f.trash_ids().len(), 1);
-    f.gallery.restore(&f.trash_ids()).unwrap();
+    f.s.trash.restore(&f.trash_ids()).unwrap();
     assert!(f.root.join(A).exists());
 }
 
 #[test]
 fn deleting_the_same_name_twice_keeps_both() {
     let f = fixture(&[A]);
-    f.gallery.move_to_trash(&[f.id(A)]).unwrap();
+    f.s.trash.move_to_trash(&[f.id(A)]).unwrap();
     touch(&f.root.join(A));
-    f.gallery.rescan(false).unwrap();
-    f.gallery.move_to_trash(&[f.id(A)]).unwrap();
+    f.s.library.rescan(false).unwrap();
+    f.s.trash.move_to_trash(&[f.id(A)]).unwrap();
     assert_eq!(f.files_in_trash(), 2);
     assert_eq!(f.index().len(), 2);
-    let r = f.gallery.restore(&f.trash_ids()).unwrap();
+    let r = f.s.trash.restore(&f.trash_ids()).unwrap();
     assert_eq!(r.restored.len(), 2);
     let month = f.root.join("2024").join("03 - Marzo");
     assert!(month.join("IMG_20240305_101010.jpg").exists());
@@ -70,10 +71,10 @@ fn reads_the_trash_left_by_version_1_1() {
     let rel = std::path::Path::new("2024").join("03 - Marzo").join("IMG_20240305_101010.jpg").to_string_lossy().to_string();
     let idx = serde_json::json!([{ "trashRel": rel, "originalRel": rel, "deletedAt": 5 }]);
     std::fs::write(f.trash.join(".papelera.json"), idx.to_string()).unwrap();
-    f.gallery.rescan(false).unwrap();
+    f.s.library.rescan(false).unwrap();
     assert_eq!(f.trash_ids().len(), 1);
-    assert_eq!(f.gallery.read(|l| l.items.len()), 1, "not in the timeline");
-    f.gallery.restore(&f.trash_ids()).unwrap();
+    assert_eq!(f.s.library.read(|l| l.items.len()), 1, "not in the timeline");
+    f.s.trash.restore(&f.trash_ids()).unwrap();
     assert!(f.root.join(A).exists());
     assert!(!f.trash.join(".papelera.json").exists(), "rewritten with the current name");
 }
@@ -94,23 +95,23 @@ fn moves_the_app_trash_of_1_2_0_into_each_library() {
     ]);
     std::fs::write(f.app_trash.join(".trash.json"), idx.to_string()).unwrap();
 
-    f.gallery.rescan(false).unwrap();
+    f.s.library.rescan(false).unwrap();
     assert!(f.trash.join("2024").join("a.jpg").exists());
     assert_eq!(f.index().len(), 1);
     assert_eq!(f.index()[0]["deletedAt"], 7);
     assert!(f.app_trash.join("b.jpg").exists(), "another library's file waits");
 
-    f.gallery.set_root(other.clone()).unwrap();
+    f.s.library.set_root(other.clone()).unwrap();
     assert!(other.join("Papelera").join("b.jpg").exists());
     assert!(!f.app_trash.exists(), "emptied and removed");
-    f.gallery.restore(&f.trash_ids()).unwrap();
+    f.s.trash.restore(&f.trash_ids()).unwrap();
     assert!(other.join("b.jpg").exists());
 }
 
 #[test]
 fn files_in_the_trash_folder_never_show_in_the_library() {
     let f = fixture(&[A, "Papelera/foto.jpg"]);
-    assert_eq!(f.gallery.read(|l| (l.items.len(), l.categories.len(), l.trash.len())), (1, 0, 0));
+    assert_eq!(f.s.library.read(|l| (l.items.len(), l.categories.len(), l.trash.len())), (1, 0, 0));
     assert!(f.root.join("Papelera").join("foto.jpg").exists());
 }
 
@@ -125,7 +126,7 @@ fn unsafe_paths_in_the_trash_index_are_ignored() {
     ]);
     std::fs::create_dir_all(&f.trash).unwrap();
     std::fs::write(f.trash.join(".trash.json"), idx.to_string()).unwrap();
-    f.gallery.rescan(false).unwrap();
+    f.s.library.rescan(false).unwrap();
     assert_eq!(f.trash_ids().len(), 0, "none of them is offered for restoring");
     assert!(f.trash.join("evil.jpg").exists(), "the file itself is not touched");
     assert!(f.root.join(A).exists());
@@ -140,7 +141,7 @@ fn concurrent_deletes_keep_every_record() {
     let threads: Vec<_> = ids
         .chunks(2)
         .map(|c| {
-            let g = Arc::clone(&f.gallery);
+            let g = Arc::clone(&f.s.trash);
             let c = c.to_vec();
             std::thread::spawn(move || g.move_to_trash(&c).unwrap())
         })
@@ -158,7 +159,7 @@ fn moves_between_categories_and_undo() {
     let f = fixture(&[A, B]);
     let ids = vec![f.id(A), f.id(B)];
     // a new event goes inside its year, named after its month
-    let r = f.gallery.move_items(&ids, Destination::New { name: "Viaje".into(), kind: Kind::Event }).unwrap();
+    let r = f.s.organizer.move_items(&ids, Destination::New { name: "Viaje".into(), kind: Kind::Event }).unwrap();
     assert_eq!(r.moved, 2);
     assert_eq!(r.category.as_ref().unwrap().1, "Viaje");
     let event = f.root.join("2024").join("03 - Viaje (Marzo)");
@@ -166,19 +167,19 @@ fn moves_between_categories_and_undo() {
     assert!(!f.root.join("2024").join("03 - Marzo").exists(), "the emptied month folder is removed");
 
     // undo puts them back
-    f.gallery.undo(r.undo).unwrap();
+    f.s.organizer.undo(r.undo).unwrap();
     assert!(f.root.join(A).exists() && f.root.join(B).exists());
-    assert!(matches!(f.gallery.undo(r.undo), Err(Error::BadRequest(_))), "only once");
+    assert!(matches!(f.s.organizer.undo(r.undo), Err(Error::BadRequest(_))), "only once");
 
     // a collection, then back to the timeline
     let ids = vec![f.id(A)];
-    f.gallery.move_items(&ids, Destination::New { name: "Favoritas".into(), kind: Kind::Collection }).unwrap();
+    f.s.organizer.move_items(&ids, Destination::New { name: "Favoritas".into(), kind: Kind::Collection }).unwrap();
     assert!(f.root.join("Favoritas").join("IMG_20240305_101010.jpg").exists());
-    let id = f.gallery.read(|l| l.items.values().next().map(|i| i.id.clone())).unwrap();
-    let fav = f.gallery.read(|l| l.categories.iter().find(|c| c.name == "Favoritas").map(|c| c.id.clone())).unwrap();
-    let all: Vec<String> = f.gallery.read(|l| l.categories.iter().find(|c| c.id == fav).unwrap().items.iter().map(|i| i.id.clone()).collect());
+    let id = f.s.library.read(|l| l.items.values().next().map(|i| i.id.clone())).unwrap();
+    let fav = f.s.library.read(|l| l.categories.iter().find(|c| c.name == "Favoritas").map(|c| c.id.clone())).unwrap();
+    let all: Vec<String> = f.s.library.read(|l| l.categories.iter().find(|c| c.id == fav).unwrap().items.iter().map(|i| i.id.clone()).collect());
     assert!(!all.is_empty() && !id.is_empty());
-    f.gallery.move_items(&all, Destination::Timeline).unwrap();
+    f.s.organizer.move_items(&all, Destination::Timeline).unwrap();
     assert!(f.root.join(A).exists());
     assert!(f.root.join("Favoritas").exists(), "top-level folders are never removed");
 }
@@ -188,11 +189,11 @@ fn invalid_moves_are_refused() {
     let f = fixture(&[A]);
     let ids = vec![f.id(A)];
     for (name, kind) in [("Marzo", Kind::Event), ("2024 algo", Kind::Collection), ("a/b", Kind::Event), ("", Kind::Event), ("Papelera", Kind::Collection)] {
-        let r = f.gallery.move_items(&ids, Destination::New { name: name.into(), kind });
+        let r = f.s.organizer.move_items(&ids, Destination::New { name: name.into(), kind });
         assert!(matches!(r, Err(Error::BadRequest(_))), "{name}");
     }
-    assert!(matches!(f.gallery.move_items(&ids, Destination::Category("nope".into())), Err(Error::BadRequest(_))));
-    assert!(matches!(f.gallery.move_items(&[], Destination::Timeline), Err(Error::BadRequest(_))));
+    assert!(matches!(f.s.organizer.move_items(&ids, Destination::Category("nope".into())), Err(Error::BadRequest(_))));
+    assert!(matches!(f.s.organizer.move_items(&[], Destination::Timeline), Err(Error::BadRequest(_))));
     assert!(f.root.join(A).exists());
 }
 

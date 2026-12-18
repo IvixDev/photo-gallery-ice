@@ -53,7 +53,7 @@ fn rel_join(a: &str, b: &str) -> String {
 ///   ("07 - Viaje (Julio)") become categories.
 /// - Any other folder in the root is a collection (a category of its own, with no date).
 /// - `skip_top`: a folder in the root that is not part of the library (an old trash folder).
-pub fn build(root: &Path, entries: Vec<FileEntry>, skip_top: &str, tz: &dyn TimeZone) -> Library {
+pub fn build<'a>(root: &Path, entries: impl IntoIterator<Item = &'a FileEntry>, skip_top: &str, tz: &dyn TimeZone) -> Library {
     let mut lib = Library::default();
     let mut groups: HashMap<String, Group> = HashMap::new();
     let mut cats: Vec<Category> = Vec::new();
@@ -70,7 +70,7 @@ pub fn build(root: &Path, entries: Vec<FileEntry>, skip_top: &str, tz: &dyn Time
         let parts = &e.parts;
         if parts.len() == 1 {
             // a loose photo or video in the root: into the timeline, by its date
-            let it = make_item(&e, None, tz);
+            let it = make_item(e, None, tz);
             let (y, m) = year_month(tz, it.taken);
             add_to_timeline(&mut lib, it, y, m);
             continue;
@@ -82,7 +82,7 @@ pub fn build(root: &Path, entries: Vec<FileEntry>, skip_top: &str, tz: &dyn Time
         if let Some(year) = year_prefix(top) {
             if parts.len() == 2 {
                 // loose in the year folder: the month of its date (undated if from another year)
-                let it = make_item(&e, None, tz);
+                let it = make_item(e, None, tz);
                 let (y, m) = year_month(tz, it.taken);
                 add_to_timeline(&mut lib, it, year, if y == year { m } else { 0 });
                 continue;
@@ -96,11 +96,11 @@ pub fn build(root: &Path, entries: Vec<FileEntry>, skip_top: &str, tz: &dyn Time
                     cats.push(Category { id: id.clone(), kind: Kind::Event, name: info.label.clone(), note, year, month: info.month, dir: root.join(top).join(&parts[1]), items: vec![] });
                     cats.len() - 1
                 });
-                let it = Arc::new(make_item(&e, Some(id), tz));
+                let it = Arc::new(make_item(e, Some(id), tz));
                 lib.items.insert(it.id.clone(), it.clone());
                 cats[idx].items.push(it);
             } else {
-                add_to_timeline(&mut lib, make_item(&e, None, tz), year, info.month);
+                add_to_timeline(&mut lib, make_item(e, None, tz), year, info.month);
             }
         } else {
             // a separate collection (a root folder that is not a year): only in Categories
@@ -110,7 +110,7 @@ pub fn build(root: &Path, entries: Vec<FileEntry>, skip_top: &str, tz: &dyn Time
                 cats.push(Category { id: id.clone(), kind: Kind::Collection, name: label, note, year: 9999, month: 0, dir: root.join(top), items: vec![] });
                 cats.len() - 1
             });
-            let it = Arc::new(make_item(&e, Some(id), tz));
+            let it = Arc::new(make_item(e, Some(id), tz));
             lib.items.insert(it.id.clone(), it.clone());
             cats[idx].items.push(it);
         }
@@ -173,7 +173,7 @@ mod tests {
         let tz = FixedOffset(0);
         let lib = build(
             Path::new("R:\\lib"),
-            vec![
+            &[
                 entry("2024/03 - Marzo/IMG_20240305_101010.jpg", 0),
                 entry("2024/03 - Marzo/b.jpg", ms(2024, 3, 9)),
                 entry("2024/07 - Roma (Julio)/r1.jpg", ms(2024, 7, 2)),
@@ -206,7 +206,7 @@ mod tests {
     #[test]
     fn library_without_years_shows_everything_by_date() {
         let tz = FixedOffset(0);
-        let lib = build(Path::new("R:\\lib"), vec![entry("Viajes/a.jpg", ms(2022, 6, 1)), entry("Casa/b.jpg", ms(2021, 2, 1))], "Papelera", &tz);
+        let lib = build(Path::new("R:\\lib"), &[entry("Viajes/a.jpg", ms(2022, 6, 1)), entry("Casa/b.jpg", ms(2021, 2, 1))], "Papelera", &tz);
         assert_eq!(lib.categories.len(), 2);
         let keys: Vec<&str> = lib.timeline.iter().map(|g| g.key.as_str()).collect();
         assert_eq!(keys, vec!["2022-06", "2021-02"]);
@@ -215,21 +215,12 @@ mod tests {
     #[test]
     fn ids_depend_only_on_the_path() {
         let tz = FixedOffset(0);
-        let a = build(Path::new("R:\\lib"), vec![entry("2024/03 - Marzo/a.jpg", 1)], "Papelera", &tz);
-        let b = build(Path::new("R:\\lib"), vec![entry("2024/03 - Marzo/a.jpg", 2)], "Papelera", &tz);
+        let a = build(Path::new("R:\\lib"), &[entry("2024/03 - Marzo/a.jpg", 1)], "Papelera", &tz);
+        let b = build(Path::new("R:\\lib"), &[entry("2024/03 - Marzo/a.jpg", 2)], "Papelera", &tz);
         let ida: Vec<_> = a.items.keys().collect();
         let idb: Vec<_> = b.items.keys().collect();
         assert_eq!(ida, idb);
         // but the thumbnail key changes with the file
         assert_ne!(a.items.values().next().unwrap().thumb_key, b.items.values().next().unwrap().thumb_key);
-    }
-
-    #[test]
-    fn remove_drops_empty_groups() {
-        let tz = FixedOffset(0);
-        let mut lib = build(Path::new("R:\\lib"), vec![entry("2024/03 - Marzo/a.jpg", ms(2024, 3, 1)), entry("Fav/b.jpg", 1)], "Papelera", &tz);
-        let ids: Vec<String> = lib.items.keys().cloned().collect();
-        lib.remove(&ids);
-        assert!(lib.timeline.is_empty() && lib.categories.is_empty() && lib.items.is_empty());
     }
 }
