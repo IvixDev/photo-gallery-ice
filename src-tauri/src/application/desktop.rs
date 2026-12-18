@@ -35,6 +35,18 @@ impl Desktop {
         }
     }
 
+    /// Closes the app (without a window, the process itself).
+    pub fn quit(&self) {
+        match self.window.read().unwrap_or_else(|e| e.into_inner()).clone() {
+            Some(w) => w.quit(),
+            None => std::process::exit(0),
+        }
+    }
+
+    pub fn browse(&self, url: &str) {
+        self.shell.browse(url);
+    }
+
     pub fn open(&self, path: &Path) {
         self.shell.open(path);
     }

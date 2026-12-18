@@ -23,7 +23,7 @@ fn not_found() -> Response {
     (StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))).into_response()
 }
 
-fn app_error(e: Error) -> Response {
+pub fn app_error(e: Error) -> Response {
     match e {
         Error::BadRequest(m) => bad_request(m),
         Error::Failed(m) => err500(m),
@@ -180,7 +180,7 @@ pub async fn move_undo(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Respo
     }
 }
 
-/// PC only: open the trash folder, open a file, or show it in File Explorer.
+/// PC only: open the trash folder, the new version's page, a file, or show it in File Explorer.
 pub async fn open(State(ctx): State<Ctx>, req: Request) -> Response {
     if !is_local(&req) {
         return StatusCode::FORBIDDEN.into_response();
@@ -189,6 +189,11 @@ pub async fn open(State(ctx): State<Ctx>, req: Request) -> Response {
     if body.get("what").and_then(Value::as_str) == Some("trash") {
         let Some(dir) = ctx.trash.folder_to_open() else { return not_found() };
         ctx.desktop.open(&dir);
+        return Json(json!({ "ok": true })).into_response();
+    }
+    if body.get("what").and_then(Value::as_str) == Some("release") {
+        let Some(r) = ctx.updater.status().release else { return not_found() };
+        ctx.desktop.browse(&r.page);
         return Json(json!({ "ok": true })).into_response();
     }
     let find = |k: &str| body.get(k).and_then(Value::as_str).and_then(|id| ctx.library.lookup(id));

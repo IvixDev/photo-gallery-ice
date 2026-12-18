@@ -6,9 +6,13 @@ use axum::http::{header, Request, StatusCode};
 use axum::Router;
 use common::fixture;
 use galeria_core::adapters::http::{router, Ctx, Http};
+use galeria_core::adapters::github::GitHubReleases;
+use galeria_core::adapters::self_update::ExeInstaller;
 use galeria_core::adapters::system::Explorer;
 use galeria_core::application::access::Access;
 use galeria_core::application::desktop::Desktop;
+use galeria_core::application::updater::Updater;
+use galeria_core::domain::version::Version;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -23,7 +27,10 @@ struct Server {
 
 fn server() -> Server {
     let f = fixture(&["2024/03 - Marzo/IMG_20240305_101010.jpg"]);
-    let ctx = Http::new(f.s.clone(), Arc::new(Access::new()), Arc::new(Desktop::new(Arc::new(Explorer))));
+    // never the internet nor a real executable
+    let installer = ExeInstaller::new(f.root.join("app.exe"), []);
+    let updater = Updater::new(Version(1, 3, 0), Arc::new(GitHubReleases::local("http://127.0.0.1:9")), Arc::new(installer), f.s.library.clone());
+    let ctx = Http::new(f.s.clone(), Arc::new(Access::new()), Arc::new(Desktop::new(Arc::new(Explorer))), Arc::new(updater));
     ctx.set_port(3737);
     Server { _f: f, ctx }
 }
@@ -131,11 +138,13 @@ async fn pc_only_actions_are_refused_to_other_devices() {
     s.ctx.access.set_lan_on(true);
     let host = "192.168.1.24:3737";
     let key = s.ctx.access.token();
-    for (path, body) in [("/api/lan", r#"{"on":false}"#), ("/api/key/new", "{}"), ("/api/open", r#"{"what":"trash"}"#), ("/api/setup/folder", r#"{"path":"C:\\"}"#), ("/api/window", "{}")] {
+    for (path, body) in [("/api/lan", r#"{"on":false}"#), ("/api/key/new", "{}"), ("/api/open", r#"{"what":"trash"}"#), ("/api/setup/folder", r#"{"path":"C:\\"}"#), ("/api/window", "{}"), ("/api/update/check", "{}"), ("/api/update/install", "{}")] {
         let res = s.send(PHONE, post(&format!("{path}?k={key}"), host, "application/json", body)).await;
         assert_eq!(res.status(), StatusCode::FORBIDDEN, "{path}");
     }
-    assert_eq!(s.send(PHONE, get(&format!("/api/remote?k={key}"), host)).await.status(), StatusCode::FORBIDDEN);
+    for path in ["/api/remote", "/api/update"] {
+        assert_eq!(s.send(PHONE, get(&format!("{path}?k={key}"), host)).await.status(), StatusCode::FORBIDDEN, "{path}");
+    }
     // and the library folder is not revealed to them
     let body = text(s.send(PHONE, get(&format!("/api/library?k={key}"), host)).await).await;
     assert!(body.contains("\"root\":null"), "{body}");

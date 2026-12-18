@@ -5,6 +5,7 @@ import { copyRemoteLink, newKey, openRemote } from './remote.js';
 import { index } from './side-index.js';
 import { state } from './state.js';
 import { toast } from './toast.js';
+import { updateDialog } from './update.js';
 import { $, el } from './util.js';
 import { setupViewer, viewer } from './viewer.js';
 import { chooseFolder, loadLibrary, refreshAll, restoreIds, route, trashIds, updateTitle } from './views.js';
@@ -12,6 +13,7 @@ import { chooseFolder, loadLibrary, refreshAll, restoreIds, route, trashIds, upd
 /* ================================================================ Startup */
 function setup() {
   setupViewer();
+  updateDialog.setup();
   $('#sel-clear').onclick = () => state.grid?.clearSel();
   $('#filter').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-f]');
@@ -73,6 +75,7 @@ function setup() {
     // F11: full screen for the app's window (PC only)
     if (e.key === 'F11' && state.local) { e.preventDefault(); api.post('/api/window', { action: 'fullscreen' }).catch(() => {}); return; }
     if (!$('#modal').hidden) { if (e.key === 'Escape') $('#modal').hidden = true; return; }
+    if (updateDialog.isOpen()) { if (e.key === 'Escape') updateDialog.close(); return; }
     if (moveDialog.isOpen()) { if (e.key === 'Escape') moveDialog.close(); return; }
     if (index.open && !index.docked() && e.key === 'Escape') { index.close(); return; }
     if (viewer.isOpen()) {

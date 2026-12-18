@@ -5,12 +5,14 @@ pub mod dto;
 mod files;
 mod remote;
 pub mod security;
+mod update;
 
 use crate::application::access::Access;
 use crate::application::desktop::Desktop;
 use crate::application::library::LibraryService;
 use crate::application::organizer::Organizer;
 use crate::application::trash::TrashService;
+use crate::application::updater::Updater;
 use crate::application::Services;
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -26,6 +28,7 @@ pub struct Http {
     pub organizer: Arc<Organizer>,
     pub access: Arc<Access>,
     pub desktop: Arc<Desktop>,
+    pub updater: Arc<Updater>,
     port: AtomicU16,
     /// stops the network listener (present while it is running)
     lan_stop: tokio::sync::Mutex<Option<Arc<tokio::sync::Notify>>>,
@@ -34,9 +37,9 @@ pub struct Http {
 pub type Ctx = Arc<Http>;
 
 impl Http {
-    pub fn new(services: Services, access: Arc<Access>, desktop: Arc<Desktop>) -> Ctx {
+    pub fn new(services: Services, access: Arc<Access>, desktop: Arc<Desktop>, updater: Arc<Updater>) -> Ctx {
         let Services { library, trash, organizer } = services;
-        Arc::new(Http { library, trash, organizer, access, desktop, port: AtomicU16::new(0), lan_stop: tokio::sync::Mutex::new(None) })
+        Arc::new(Http { library, trash, organizer, access, desktop, updater, port: AtomicU16::new(0), lan_stop: tokio::sync::Mutex::new(None) })
     }
 
     pub fn port(&self) -> u16 {
@@ -70,6 +73,9 @@ pub fn router(ctx: Ctx) -> Router {
         .route("/lan", post(remote::lan))
         .route("/key/new", post(remote::new_key))
         .route("/status", get(api::status))
+        .route("/update", get(update::status))
+        .route("/update/check", post(update::check))
+        .route("/update/install", post(update::install))
         .layer(CompressionLayer::new());
     Router::new()
         .nest("/api", api)
@@ -128,6 +134,8 @@ pub async fn set_lan(ctx: &Ctx, on: bool) -> Result<(), String> {
 pub async fn serve(ctx: Ctx, listener: tokio::net::TcpListener) {
     let app = router(ctx.clone());
     {
+        let u = ctx.updater.clone();
+        tokio::task::spawn_blocking(move || u.started());
         let g = ctx.library.clone();
         tokio::task::spawn_blocking(move || {
             let _ = g.rescan(true);

@@ -20,6 +20,7 @@ export class Grid {
     host.append(this.el);
 
     this.sections = [];
+    this.months = [];
     this.flat = [];
     this.sel = new Set();
     this.last = -1;

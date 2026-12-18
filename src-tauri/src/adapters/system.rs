@@ -37,6 +37,13 @@ impl SystemShell for Explorer {
             explorer(format!("/select,{q}"));
         }
     }
+
+    /// Explorer hands web pages to the default browser.
+    fn browse(&self, url: &str) {
+        if url.starts_with("https://") && !url.contains(['"', ' ']) {
+            explorer(format!("\"{url}\""));
+        }
+    }
 }
 
 /// The Windows folder picker on its own (server-only mode, without a window).

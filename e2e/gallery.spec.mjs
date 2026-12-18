@@ -189,3 +189,63 @@ test('reading the disk again', async ({ page }) => {
   await expect(toast(page)).toHaveText('Biblioteca actualizada');
   await expect(page.locator('#view-sub')).toHaveText('4 elementos');
 });
+
+// The server's answers are simulated here, so the tests never depend on GitHub nor replace the
+// executable; the real download and swap are tested in src-tauri (tests/updater.rs, self_update.rs).
+const current = '1.3.0';
+const update = { current, phase: 'idle', error: null, downloaded: 0, latest: null, size: null };
+const found = { ...update, phase: 'available', latest: '1.4.0', size: 16_000_000 };
+const answer = (page, url, body) => page.route(url, (r) => r.fulfill({ json: typeof body === 'function' ? body() : body }));
+
+test('"Buscar actualizaciones" when there is nothing new', async ({ page }) => {
+  await answer(page, '**/api/update', update);
+  await answer(page, '**/api/update/check', { ...update, phase: 'latest' });
+  await openPhotos(page);
+  await page.locator('#btn-update').click();
+  await expect(page.locator('#up-text')).toHaveText('Tienes la última versión (1.3.0).');
+  await expect(page.locator('#up-install')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#update-dialog')).toBeHidden();
+});
+
+test('a new version: download, restart and reload', async ({ page }) => {
+  // what the server says each time it is asked: the old one, nothing while it restarts, the new one
+  const steps = [update, { ...found, phase: 'downloading', downloaded: 8_000_000 }, { ...found, phase: 'restarting' }, null, { ...update, current: '1.4.0' }];
+  await page.route('**/api/update', (r) => {
+    const s = steps.length > 1 ? steps.shift() : steps[0];
+    return s ? r.fulfill({ json: s }) : r.abort();
+  });
+  await answer(page, '**/api/update/check', found);
+  await answer(page, '**/api/update/install', { ...found, phase: 'downloading' });
+  await openPhotos(page);
+  await page.locator('#btn-update').click();
+  await expect(page.locator('#up-text')).toHaveText('Hay una versión nueva: 1.4.0 (16.0 MB). Tienes la 1.3.0.');
+  await expect(page.locator('#up-note')).toContainText('Tus fotos no se tocan');
+  const reloaded = page.waitForEvent('load');
+  await page.locator('#up-install').click();
+  await expect(page.locator('#up-text')).toHaveText('Descargando la versión 1.4.0… 50 %');
+  await expect(page.locator('#up-text')).toContainText('Reiniciando');
+  await reloaded;
+  await expect(page.locator('#update-dialog')).toBeHidden();
+  await expect(page.locator('#view-sub')).toHaveText('4 elementos');
+});
+
+test('an update that fails is explained and can be tried again', async ({ page }) => {
+  await answer(page, '**/api/update', update);
+  await answer(page, '**/api/update/check', found);
+  await answer(page, '**/api/update/install', { ...found, phase: 'failed', error: 'La descarga se ha interrumpido. Vuelve a intentarlo.' });
+  await openPhotos(page);
+  await page.locator('#btn-update').click();
+  await page.locator('#up-install').click();
+  await expect(page.locator('#up-text')).toHaveText('La descarga se ha interrumpido. Vuelve a intentarlo.');
+  await expect(page.locator('#up-install')).toBeVisible();
+  await page.locator('#up-close').click();
+  await expect(page.locator('#update-dialog')).toBeHidden();
+});
+
+test('a trash that takes a moment to load', async ({ page }) => {
+  await page.route('**/api/trash', async (r) => { await new Promise((ok) => setTimeout(ok, 500)); await r.continue(); });
+  await openPhotos(page);
+  await page.locator('a[href="#/papelera"]').first().click();
+  await expect(page.locator('#view-trash .g-empty')).toContainText('La papelera está vacía');
+});

@@ -47,6 +47,7 @@ now a single ~15 MB executable (instead of ~460 MB of `node_modules`), and scann
 - **Video thumbnails out of the box**, taken by Windows itself (the same ones File Explorer shows).
 - **Fast with big libraries**: a virtualized grid, thumbnails generated in the background and cached on disk,
   and HTTP range requests for video streaming.
+- **Updates itself**: **Buscar actualizaciones** downloads the new version from GitHub, checks it and restarts.
 - **Selection** with long-press, <kbd>Ctrl</kbd>/<kbd>Shift</kbd>+click, or a whole day or month at once.
 - Runs in the **system tray**: closing the window keeps the server running for your phone.
 
@@ -126,6 +127,15 @@ Both devices must be on the same network, and the app must be running on the PC 
 > could read the photos that are being viewed. Turn network access on only on networks you trust (your home
 > Wi-Fi), never on public Wi-Fi.
 
+### Update the app
+
+From version 1.3.0, **Buscar actualizaciones** (check for updates) in the sidebar looks for a newer version. If
+there is one, **Actualizar y reiniciar** downloads it, checks it, swaps the `.exe` and opens the app again in a few
+seconds. Your photos, trash and settings aren't touched; phones need to scan the QR code again, as after every start.
+
+It only works on the PC, and the app must be in a folder you can write to. If the new version can't start, the
+current one stays. With 1.2.0 or older, download the new `.exe` once and put it in place of yours.
+
 ### Change folder or quit
 
 - **Cambiar carpeta** (change folder) in the sidebar picks a different library.
@@ -179,6 +189,7 @@ front end can be added without touching the rules of the library:
             │  Organizer:      move, undo              │
             │    └─ share LibraryState (in memory)     │
             │  Access: per-launch key, network switch  │
+            │  Updater: find, check, install versions  │
             └──────┬─────────────────────────┬─────────┘
                    ▼                         ▼ ports (traits)
             ┌── domain ──────────┐   ┌──── outbound adapters ───────────┐
@@ -186,7 +197,9 @@ front end can be added without touching the rules of the library:
             │ folder naming      │   │ settings_json  config.json       │
             │ catalog: timeline  │   │ thumbs         images & video    │
             │ and categories     │   │ timezone       Windows time zone │
-            │ (pure, no I/O)     │   │ system         File Explorer     │
+            │ versions           │   │ system         File Explorer     │
+            │ (pure, no I/O)     │   │ github         published versions│
+            │                    │   │ self_update    swap the .exe     │
             └────────────────────┘   └──────────────────────────────────┘
 ```
 
@@ -213,11 +226,15 @@ front end can be added without touching the rules of the library:
   (`IShellItemImageFactory`, via the `windows` crate), or from FFmpeg when it's installed.
 - **Frontend:** plain HTML, CSS and JavaScript (ES modules, no framework or build step): a virtualized grid
   (IntersectionObserver + fixed-size chunks), hash routing and touch gestures. It's embedded in the binary with `rust-embed`.
-- **Other:** `qrcode` (SVG QR codes), `if-addrs` (LAN addresses), `rfd` (native folder picker).
+- **Other:** `qrcode` (SVG QR codes), `if-addrs` (LAN addresses), `rfd` (native folder picker),
+  `ureq` (the update download, with Windows' own TLS).
 
 ### Security & privacy
 
-- Nothing leaves your network, and there are no accounts, telemetry or cloud.
+- Nothing leaves your network, and there are no accounts, telemetry or cloud. The app only goes online when you
+  press **Buscar actualizaciones**: it asks GitHub for the latest version and sends nothing about you or your photos.
+- **Updates** come only from this repository's releases, over HTTPS, and are installed only if the size and SHA-256
+  match what GitHub publishes. Older versions are never offered, and other devices can't start an update.
 - Network access is **off by default**: the server only listens on `127.0.0.1` until you turn it on, and turning
   it off disconnects every device at once.
 - The PC itself always has access. Other devices need the private key in the QR code or link,
@@ -275,28 +292,31 @@ public/                 web UI: index.html, styles.css, js/ (ES modules)
 src-tauri/src/
   main.rs               composition root: builds everything and starts the window or the server
   lib.rs                the crate's map
-  domain/               time.rs, naming.rs, model.rs, catalog.rs (pure, unit tested)
+  domain/               time.rs, naming.rs, model.rs, catalog.rs, version.rs (pure, unit tested)
   ports.rs              the traits the application needs from the outside
   application/          library.rs, trash.rs, organizer.rs (the services), state.rs (library in memory),
-                        access.rs (key), desktop.rs, settings.rs
+                        access.rs (key), updater.rs, desktop.rs, settings.rs
   adapters/
-    http/               router, security (Host, origin, key), api, files, remote access
+    http/               router, security (Host, origin, key), api, files, remote access, updates
     desktop.rs          Tauri window and tray
     fs_store.rs         files on disk
     settings_json.rs    config.json
     thumbs/             thumbnails, decoding limits, video frames
     timezone.rs         Windows time zone rules
     system.rs           File Explorer, folder picker
-src-tauri/tests/        integration tests (trash, moves, HTTP security)
+    github.rs           published versions and their download
+    self_update.rs      swapping the running .exe and restarting
+src-tauri/tests/        integration tests (trash, moves, updates, HTTP security)
 ```
 
 ### Tests and releases
 
 - **Rust** (`src-tauri/src` and `src-tauri/tests`): the domain rules, the three services against a temporary
   folder (including a check that no operation reads the whole folder again and that what's in memory always
-  matches the disk), and the HTTP security layer.
+  matches the disk), updates (altered downloads, older versions, swapping a running `.exe`), and the HTTP security
+  layer.
 - **Web UI** (`e2e/`, [Playwright](https://playwright.dev/) in Microsoft Edge): the real server on a generated
-  library, on a PC and a phone screen. Timeline, filter, categories, viewer, swipes, trash, moving, undo, and
+  library, on a PC and a phone screen. Timeline, filter, categories, viewer, swipes, trash, moving, undo, updating, and
   that the Content-Security-Policy blocks nothing.
 
 ```powershell
@@ -308,7 +328,7 @@ npm ci
 npm run test:e2e
 ```
 
-GitHub Actions runs both on every push, then a release build. Pushing a version tag (`v1.2.0`) builds
+GitHub Actions runs both on every push, then a release build. Pushing a version tag (`v1.3.0`) builds
 the `.exe` on GitHub's machines and attaches it to a release with its SHA-256 and a signed
 [build provenance](https://docs.github.com/actions/security-guides/using-artifact-attestations), so you can
 check that a download was built from this repository:

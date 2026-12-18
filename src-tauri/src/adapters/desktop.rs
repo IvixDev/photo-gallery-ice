@@ -42,6 +42,10 @@ impl WindowControl for Window {
             let _ = w.set_fullscreen(!on);
         }
     }
+
+    fn quit(&self) {
+        self.0.exit(0);
+    }
 }
 
 pub fn run(ctx: Ctx) {

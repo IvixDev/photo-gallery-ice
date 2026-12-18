@@ -6,12 +6,13 @@
 //!   adapters::http, adapters::desktop      (inbound: web server, window and tray)
 //!                  │
 //!                  ▼
-//!   application  (LibraryService, TrashService, Organizer over LibraryState; Access, Desktop)
+//!   application  (LibraryService, TrashService, Organizer over LibraryState; Access, Desktop, Updater)
 //!                  │ uses
 //!                  ▼
 //!   domain       (pure rules: dates, folder names, catalog)      ports (traits)
 //!                                                                    ▲ implemented by
-//!   adapters::fs_store, settings_json, thumbs, timezone, system  ────┘  (outbound)
+//!   adapters::fs_store, settings_json, thumbs, timezone, system  ────┤
+//!   adapters::github, self_update  ───────────────────────────────┘  (outbound)
 //! ```
 //!
 //! The domain and the application never touch the disk, the network or the window directly,

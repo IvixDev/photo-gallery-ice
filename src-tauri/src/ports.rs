@@ -3,6 +3,7 @@
 use crate::application::settings::Settings;
 use crate::domain::catalog::FileEntry;
 use crate::domain::model::Item;
+use crate::domain::version::Version;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -54,6 +55,8 @@ pub trait Thumbnailer: Send + Sync {
 pub trait SystemShell: Send + Sync {
     fn open(&self, path: &Path);
     fn reveal(&self, path: &Path);
+    /// Opens a web page in the user's browser.
+    fn browse(&self, url: &str);
 }
 
 /// The native folder picker.
@@ -64,4 +67,38 @@ pub trait FolderPicker: Send + Sync {
 /// The app's own window.
 pub trait WindowControl: Send + Sync {
     fn toggle_fullscreen(&self);
+    /// Closes the app for good (not just the window).
+    fn quit(&self);
+}
+
+/// A published version of the app.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Release {
+    pub version: Version,
+    /// its page, with what's new
+    pub page: String,
+    pub download: String,
+    pub size: u64,
+    /// SHA-256 of the executable, in lowercase hexadecimal
+    pub sha256: String,
+}
+
+/// Where new versions are published.
+pub trait ReleaseSource: Send + Sync {
+    /// The latest published version (none if nothing has been published).
+    fn latest(&self) -> Result<Option<Release>, String>;
+    /// Downloads its executable to `to` and returns the SHA-256 of what arrived.
+    fn download(&self, release: &Release, to: &Path, progress: &dyn Fn(u64)) -> Result<String, String>;
+}
+
+/// Replacing the app's own executable.
+pub trait AppInstaller: Send + Sync {
+    /// Where to leave the new executable (same folder, so putting it in place is a rename).
+    fn staging(&self) -> PathBuf;
+    /// Puts the downloaded executable in place of the running one, which is kept until the new one starts.
+    fn install(&self) -> Result<(), String>;
+    /// Starts the new executable, which waits until this one has closed.
+    fn relaunch(&self) -> Result<(), String>;
+    /// Removes what an update leaves behind.
+    fn clean_up(&self);
 }

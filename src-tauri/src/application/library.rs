@@ -21,6 +21,11 @@ impl LibraryService {
         LibraryService { state, fs, store, thumbs, trash }
     }
 
+    /// Waits until nobody is moving files or reading the disk, and keeps it so until dropped.
+    pub fn pause(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.state.exclusive()
+    }
+
     pub fn settings(&self) -> Arc<Settings> {
         self.state.settings()
     }

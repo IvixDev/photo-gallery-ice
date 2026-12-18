@@ -4,6 +4,8 @@
 //! - `LibraryService`: reading the chosen folder, settings, thumbnails;
 //! - `TrashService`: sending to the trash and restoring;
 //! - `Organizer`: moving between categories and the timeline, and undo.
+//!
+//! Apart from them: `Access` (who gets in), `Desktop` (the PC's own actions) and `Updater`.
 pub mod access;
 pub mod desktop;
 pub mod library;
@@ -11,6 +13,7 @@ pub mod organizer;
 pub mod settings;
 pub mod state;
 pub mod trash;
+pub mod updater;
 mod util;
 
 use crate::ports::{FileStore, SettingsStore, Thumbnailer, TimeZone};

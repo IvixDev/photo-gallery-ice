@@ -16,6 +16,7 @@
   <svg class="sprite" width="0" height="0" aria-hidden="true">
     <symbol id="i-photos" viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m4.5 16 4.2-4.2a1 1 0 0 1 1.4 0L14 15.7l1.8-1.8a1 1 0 0 1 1.4 0l2.4 2.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="15.5" cy="8.5" r="1.6" fill="currentColor"/></symbol>
     <symbol id="i-albums" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+    <symbol id="i-update" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.8v8M8.6 12.6 12 16l3.4-3.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 6.5h15M9.5 6.5V4.8c0-.7.6-1.3 1.3-1.3h2.4c.7 0 1.3.6 1.3 1.3v1.7M6.5 6.5l.8 12.2c.1 1 .9 1.8 1.9 1.8h5.6c1 0 1.8-.8 1.9-1.8l.8-12.2M10 10.5v6M14 10.5v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
     <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -46,6 +47,7 @@
       <div class="side-foot local-only">
         <button id="btn-remote" class="side-btn"><svg><use href="#i-phone"/></svg><span>Ver en otro dispositivo</span></button>
         <button id="btn-folder" class="side-btn" title="Elegir otra carpeta de fotos"><svg><use href="#i-folder"/></svg><span>Cambiar carpeta</span></button>
+        <button id="btn-update" class="side-btn" title="Buscar una versión nueva de la app"><svg><use href="#i-update"/></svg><span>Buscar actualizaciones</span></button>
         <div id="lib-root" class="muted small"></div>
         <div id="lib-stats" class="muted small"></div>
       </div>
@@ -177,6 +179,23 @@
         <button class="pill" id="remote-new-key"><svg><use href="#i-refresh"/></svg><span>Cambiar la clave</span></button>
       </div>
       <p class="muted small">El código lleva una clave privada: solo entra quien lo escanee. La clave cambia cada vez que abres la Galería en el PC, así que en el móvil tendrás que volver a escanear el código. <b>Cambiar la clave</b> deja fuera al instante a todos los dispositivos que ya habían entrado. Si Windows pregunta por el firewall, permite el acceso en <b>redes privadas</b>. La Galería tiene que estar abierta en el PC.</p>
+    </div>
+  </div>
+
+  <!-- Updating the app (PC only) -->
+  <div id="update-dialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="up-title" hidden>
+    <div class="modal-card">
+      <button class="icon-btn modal-close" id="up-close" title="Cerrar"><svg><use href="#i-close"/></svg></button>
+      <h2 id="up-title">Actualizar la Galería</h2>
+      <div id="up-busy" class="up-busy"><div class="spinner"></div></div>
+      <p id="up-text" aria-live="polite"></p>
+      <progress id="up-progress" max="1" value="0" aria-label="Descarga" hidden></progress>
+      <p id="up-note" class="muted small" hidden>La Galería se cerrará y volverá a abrirse sola. Tus fotos no se tocan. En el móvil y en otros PC tendrás que volver a escanear el código.</p>
+      <div class="remote-actions" id="up-actions">
+        <button class="pill primary" id="up-install"><svg><use href="#i-update"/></svg><span>Actualizar y reiniciar</span></button>
+        <button class="pill" id="up-page"><svg><use href="#i-open"/></svg><span>Ver novedades</span></button>
+        <button class="pill" id="up-retry"><svg><use href="#i-refresh"/></svg><span>Volver a buscar</span></button>
+      </div>
     </div>
   </div>
 
