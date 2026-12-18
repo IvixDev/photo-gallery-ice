@@ -22,24 +22,16 @@ fn app_dir() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// The trash lives next to the app; if that folder can't be written (e.g. Program Files),
-/// next to config.json instead.
-fn trash_dir(app_dir: &Path, config_dir: &Path, name: &str) -> PathBuf {
-    let next_to_app = app_dir.join(name);
-    if std::fs::create_dir_all(&next_to_app).is_ok() {
-        return next_to_app;
-    }
-    config_dir.join(name)
-}
 
 fn main() {
     let app_dir = app_dir();
     let store = Arc::new(JsonSettingsStore::locate(&app_dir));
     let settings = store.load().unwrap_or_else(|e| fatal(&format!("No se pudo leer la configuración: {e}")));
-    let trash = trash_dir(&app_dir, &store.dir(), &settings.trash_name);
+    // where version 1.2.0 kept the trash (next to the app, or next to config.json): emptied into each library's own
+    let legacy_trash = vec![app_dir.join(&settings.trash_name), store.dir().join(&settings.trash_name)];
     let ffmpeg = find_ffmpeg(std::env::var_os("PATH"), &app_dir, std::env::current_dir().ok().as_deref());
     let thumbs = Arc::new(Thumbs::new(&settings.data_dir, ffmpeg));
-    let gallery = Arc::new(Gallery::new(Arc::new(StdFileStore), Arc::new(LocalTimeZone::new()), store, thumbs, settings, trash));
+    let gallery = Arc::new(Gallery::new(Arc::new(StdFileStore), Arc::new(LocalTimeZone::new()), store, thumbs, settings, legacy_trash));
     let desk = Arc::new(Desktop::new(Arc::new(Explorer)));
     let ctx = Http::new(gallery, Arc::new(Access::new()), desk);
 

@@ -14,7 +14,7 @@ node_modules/
 .playwright-mcp/
 *.stackdump
 
-# the trash lives next to the executable and holds real photos: never commit it
+# a trash folder (version 1.2.0 kept one next to the executable) holds real photos: never commit it
 Papelera/
 .trash.json
 *.tmp

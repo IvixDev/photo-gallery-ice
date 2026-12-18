@@ -13,7 +13,7 @@ pub struct Settings {
     pub hidden: HashSet<String>,
     /// other devices on the network may connect (off until turned on in "Ver en otro dispositivo")
     pub lan_access: bool,
-    /// name of the trash folder (next to the app; older versions kept it inside the library)
+    /// name of the trash folder inside the library
     pub trash_name: String,
 }
 

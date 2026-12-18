@@ -9,17 +9,18 @@ const A: &str = "2024/03 - Marzo/IMG_20240305_101010.jpg";
 const B: &str = "2024/03 - Marzo/IMG_20240306_101010.jpg";
 
 #[test]
-fn trash_is_next_to_the_app_and_restore_puts_files_back() {
+fn trash_is_inside_the_library_and_restore_puts_files_back() {
     let f = fixture(&[A, B]);
     let r = f.gallery.move_to_trash(&[f.id(A)]).unwrap();
     assert_eq!((r.moved.len(), r.errors.len(), r.trash_count), (1, 0, 1));
     assert!(!f.root.join(A).exists());
+    assert_eq!(f.trash, f.root.join("Papelera"));
     assert!(f.trash.join("2024").join("03 - Marzo").join("IMG_20240305_101010.jpg").exists());
-    assert!(!f.root.join("Papelera").exists(), "nothing is created inside the library");
-    let index = f.index();
-    assert_eq!(index.len(), 1);
-    assert_eq!(index[0]["library"], f.root.to_string_lossy().as_ref());
-    assert_eq!(f.gallery.read(|l| l.items.len()), 1);
+    assert!(!f.app_trash.exists(), "nothing is created next to the app");
+    assert_eq!(f.index().len(), 1);
+    // the trash never shows up in the timeline or as a category
+    f.gallery.rescan(false).unwrap();
+    assert_eq!(f.gallery.read(|l| (l.items.len(), l.categories.len(), l.trash.len())), (1, 0, 1));
 
     let r = f.gallery.restore(&f.trash_ids()).unwrap();
     assert_eq!((r.restored.len(), r.errors.len(), r.trash_count), (1, 0, 0));
@@ -31,17 +32,18 @@ fn trash_is_next_to_the_app_and_restore_puts_files_back() {
 }
 
 #[test]
-fn restore_goes_back_to_the_library_it_came_from() {
+fn each_library_has_its_own_trash() {
     let f = fixture(&[A]);
     f.gallery.move_to_trash(&[f.id(A)]).unwrap();
     let other = f.root.parent().unwrap().join("Otra");
-    std::fs::create_dir_all(&other).unwrap();
+    common::touch(&other.join("otra.jpg"));
     f.gallery.set_root(other.clone()).unwrap();
-    // the trash is the app's, so it is still there with another library
+    assert_eq!(f.trash_ids().len(), 0);
+    assert_eq!(f.gallery.trash_dir(), Some(other.join("Papelera")));
+    f.gallery.set_root(f.root.clone()).unwrap();
     assert_eq!(f.trash_ids().len(), 1);
     f.gallery.restore(&f.trash_ids()).unwrap();
     assert!(f.root.join(A).exists());
-    assert!(!other.join(A).exists());
 }
 
 #[test]
@@ -61,33 +63,55 @@ fn deleting_the_same_name_twice_keeps_both() {
 }
 
 #[test]
-fn moves_the_old_trash_out_of_the_library() {
+fn reads_the_trash_left_by_version_1_1() {
     let f = fixture(&[B]);
-    // a trash as versions before 1.2 left it: inside the library, with the old index name
-    let old = f.root.join("Papelera");
-    touch(&old.join("2024").join("03 - Marzo").join("IMG_20240305_101010.jpg"));
-    touch(&old.join("sin-registro.jpg"));
+    // the trash as 1.1 left it: inside the library, with the old index name
+    touch(&f.trash.join("2024").join("03 - Marzo").join("IMG_20240305_101010.jpg"));
     let rel = std::path::Path::new("2024").join("03 - Marzo").join("IMG_20240305_101010.jpg").to_string_lossy().to_string();
     let idx = serde_json::json!([{ "trashRel": rel, "originalRel": rel, "deletedAt": 5 }]);
-    std::fs::write(old.join(".papelera.json"), idx.to_string()).unwrap();
+    std::fs::write(f.trash.join(".papelera.json"), idx.to_string()).unwrap();
     f.gallery.rescan(false).unwrap();
-
-    assert!(!old.exists(), "the old trash folder is gone");
-    assert_eq!(f.files_in_trash(), 2);
-    assert_eq!(f.trash_ids().len(), 2);
-    assert!(f.index().iter().all(|e| e["library"] == f.root.to_string_lossy().as_ref()));
-    assert!(f.index().iter().any(|e| e["deletedAt"] == 5));
-    // and it restores into the library
+    assert_eq!(f.trash_ids().len(), 1);
+    assert_eq!(f.gallery.read(|l| l.items.len()), 1, "not in the timeline");
     f.gallery.restore(&f.trash_ids()).unwrap();
     assert!(f.root.join(A).exists());
-    assert!(f.root.join("sin-registro.jpg").exists());
+    assert!(!f.trash.join(".papelera.json").exists(), "rewritten with the current name");
 }
 
 #[test]
-fn a_folder_named_like_the_trash_without_an_index_is_left_alone() {
-    let f = fixture(&["Papelera/foto.jpg"]);
+fn moves_the_app_trash_of_1_2_0_into_each_library() {
+    let f = fixture(&[B]);
+    let other = f.root.parent().unwrap().join("Otra");
+    common::touch(&other.join("otra.jpg"));
+    // 1.2.0: one trash next to the app, each entry recording its library
+    touch(&f.app_trash.join("2024").join("a.jpg"));
+    touch(&f.app_trash.join("b.jpg"));
+    let rel = std::path::Path::new("2024").join("a.jpg").to_string_lossy().to_string();
+    let idx = serde_json::json!([
+        { "trashRel": rel, "originalRel": rel, "deletedAt": 7, "library": f.root.to_string_lossy() },
+        { "trashRel": "b.jpg", "originalRel": "b.jpg", "deletedAt": 8, "library": other.to_string_lossy() },
+        { "trashRel": "gone.jpg", "originalRel": "gone.jpg", "deletedAt": 9, "library": f.root.to_string_lossy() },
+    ]);
+    std::fs::write(f.app_trash.join(".trash.json"), idx.to_string()).unwrap();
+
+    f.gallery.rescan(false).unwrap();
+    assert!(f.trash.join("2024").join("a.jpg").exists());
+    assert_eq!(f.index().len(), 1);
+    assert_eq!(f.index()[0]["deletedAt"], 7);
+    assert!(f.app_trash.join("b.jpg").exists(), "another library's file waits");
+
+    f.gallery.set_root(other.clone()).unwrap();
+    assert!(other.join("Papelera").join("b.jpg").exists());
+    assert!(!f.app_trash.exists(), "emptied and removed");
+    f.gallery.restore(&f.trash_ids()).unwrap();
+    assert!(other.join("b.jpg").exists());
+}
+
+#[test]
+fn files_in_the_trash_folder_never_show_in_the_library() {
+    let f = fixture(&[A, "Papelera/foto.jpg"]);
+    assert_eq!(f.gallery.read(|l| (l.items.len(), l.categories.len(), l.trash.len())), (1, 0, 0));
     assert!(f.root.join("Papelera").join("foto.jpg").exists());
-    assert_eq!(f.files_in_trash(), 0);
 }
 
 #[test]

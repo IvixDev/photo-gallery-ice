@@ -40,9 +40,8 @@ now a single ~15 MB executable (instead of ~460 MB of `node_modules`), and scann
   and arrow keys on the PC. On a phone, **the photo follows your finger** with the next one sliding in beside
   it, a flick is enough to change photo, and swiping down closes it, as in Google Photos.
 - **Filter**: all / photos only / videos only.
-- **Your own trash**: deleting moves files to a `Papelera` folder **next to the app**, keeping their folder
-  structure. Nothing is ever permanently deleted, and **Restore** puts files back where they were, even after
-  switching to another library.
+- **Your own trash**: deleting moves files to a `Papelera` folder inside the folder you chose, keeping their
+  folder structure. Nothing is ever permanently deleted, and **Restore** puts files back where they were.
 - **Phone and other devices**: a QR code (or a copyable link) with a private key opens the gallery on
   any device on the same network. Phones get lightweight 2048 px versions of the photos.
 - **Video thumbnails out of the box**, taken by Windows itself (the same ones File Explorer shows).
@@ -134,12 +133,12 @@ My Photos\
 │   ├── 07 - Trip to Rome (Julio)\     ← "MM - Name (Month)" → event category
 │   └── Sin fecha\                     ← undated → end of that year
 ├── Favourites\                        ← a top-level folder that isn't a year → collection
-└── IMG_20240409_194716.jpg            ← loose files → timeline, by date
+├── IMG_20240409_194716.jpg            ← loose files → timeline, by date
+└── Papelera\                          ← the app's trash (created when needed, never shown as a category)
 ```
 
-The trash is not inside the library but in a `Papelera` folder next to `Galeria-de-Fotos.exe` (or next to
-`config.json` if the app's folder can't be written to). Each deleted file records which library it came from.
-Older versions kept the trash inside the library: it's moved next to the app automatically on first start.
+Each library has its own trash. Version 1.2.0 kept a single trash next to the app: on first start, each file
+in it moves back into the trash of the library it came from.
 
 - **Timeline:** everything in year/month folders and loose files in the root.
 - **Categories:** event folders inside a year, and top-level folders that aren't a year.
@@ -232,7 +231,7 @@ otherwise in `%LOCALAPPDATA%\GaleriaDeFotos\`. Thumbnails are cached in a `data`
 | --- | --- | --- |
 | `libraryRoot` | *(chosen on first run)* | Folder with your photos and videos |
 | `port` | `3737` | Port of the local server; the next free one is used if it's busy |
-| `trashFolderName` | `Papelera` | Name of the trash folder next to the app |
+| `trashFolderName` | `Papelera` | Name of the trash folder inside the library |
 | `hiddenCategories` | `[]` | Category names shown only in the collapsed "Ocultas" (hidden) section |
 | `lanAccess` | `false` | Whether other devices on the network can connect (the switch in *Ver en otro dispositivo*) |
 | `dataDir` | `data` next to the config | Where thumbnails and previews are cached |

@@ -57,7 +57,7 @@ pub struct TrashEntry {
     /// path inside its library
     pub original_rel: String,
     pub deleted_at: i64,
-    /// the library it was deleted from (absent in indexes from before 1.2: the current library)
+    /// the library it was deleted from: only in the shared trash of version 1.2.0 (read to migrate it)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<String>,
 }

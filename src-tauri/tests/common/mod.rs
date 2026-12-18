@@ -40,11 +40,13 @@ impl SettingsStore for MemSettings {
     }
 }
 
-/// A library folder and an app folder (with the trash), both temporary.
+/// A library folder (with its trash inside) and an app folder, both temporary.
 pub struct Fixture {
     pub _tmp: tempfile::TempDir,
     pub root: PathBuf,
     pub trash: PathBuf,
+    /// where version 1.2.0 kept the trash
+    pub app_trash: PathBuf,
     pub gallery: Arc<Gallery>,
 }
 
@@ -63,17 +65,18 @@ pub fn fixture(files: &[&str]) -> Fixture {
         touch(&root.join(f));
     }
     let settings = Settings { root: root.clone(), data_dir: app.join("data"), ..Settings::default() };
-    let trash = app.join("Papelera");
+    let trash = root.join("Papelera");
+    let app_trash = app.join("Papelera");
     let gallery = Arc::new(Gallery::new(
         Arc::new(StdFileStore),
         Arc::new(FixedOffset(0)),
         Arc::new(MemSettings(Mutex::new(settings.clone()))),
         Arc::new(NoThumbs),
         settings,
-        trash.clone(),
+        vec![app_trash.clone()],
     ));
     gallery.rescan(false).unwrap();
-    Fixture { _tmp: tmp, root, trash, gallery }
+    Fixture { _tmp: tmp, root, trash, app_trash, gallery }
 }
 
 impl Fixture {

@@ -113,7 +113,7 @@ pub async fn trash_list(State(ctx): State<Ctx>, req: Request) -> Response {
         return r;
     }
     let local = is_local(&req);
-    let folder = local.then(|| ctx.gallery.trash_dir().to_string_lossy().to_string());
+    let folder = ctx.gallery.trash_dir().filter(|_| local).map(|d| d.to_string_lossy().to_string());
     ctx.gallery.read(|lib| {
         let mut list: Vec<_> = lib.trash.values().cloned().collect();
         list.sort_by(|a, b| b.deleted_at.cmp(&a.deleted_at).then(b.taken.cmp(&a.taken)));
@@ -186,7 +186,7 @@ pub async fn open(State(ctx): State<Ctx>, req: Request) -> Response {
     }
     let body = json_body(req).await;
     if body.get("what").and_then(Value::as_str) == Some("trash") {
-        let dir = ctx.gallery.trash_dir().to_path_buf();
+        let Some(dir) = ctx.gallery.trash_dir().filter(|_| ctx.gallery.has_library()) else { return not_found() };
         let _ = std::fs::create_dir_all(&dir);
         ctx.desktop.open(&dir);
         return Json(json!({ "ok": true })).into_response();

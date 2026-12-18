@@ -87,9 +87,10 @@ pub fn run(ctx: Ctx) {
                 .on_menu_event(move |app, ev| match ev.id().as_ref() {
                     "open" => show_main(app),
                     "trash" => {
-                        let dir = ctx_tray.gallery.trash_dir().to_path_buf();
-                        let _ = std::fs::create_dir_all(&dir);
-                        ctx_tray.desktop.open(&dir);
+                        if let Some(dir) = ctx_tray.gallery.trash_dir().filter(|_| ctx_tray.gallery.has_library()) {
+                            let _ = std::fs::create_dir_all(&dir);
+                            ctx_tray.desktop.open(&dir);
+                        }
                     }
                     "quit" => app.exit(0),
                     _ => {}

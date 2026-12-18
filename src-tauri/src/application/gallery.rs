@@ -1,8 +1,8 @@
 //! The gallery's use cases: read the library, send to the trash and restore, move between
 //! categories and undo. Everything goes through the ports, so it can be tested with a temporary folder.
 //!
-//! The trash is a folder next to the app (not inside the library). Its index (`.trash.json`)
-//! records where each file came from, including from which library.
+//! Each library has its own trash: a `Papelera` folder inside the chosen folder (left out of the
+//! timeline and categories). Its index (`.trash.json`) records where each file came from.
 use super::settings::Settings;
 use crate::domain::catalog::{self, make_item, year_month, FileEntry};
 use crate::domain::model::{safe_relative, trash_id, Item, Library, TrashEntry};
@@ -71,7 +71,8 @@ pub struct Gallery {
     store: Arc<dyn SettingsStore>,
     thumbs: Arc<dyn Thumbnailer>,
     settings: RwLock<Arc<Settings>>,
-    trash_dir: PathBuf,
+    /// trash folders used by older versions outside the library (1.2.0 kept one next to the app)
+    legacy_trash: Vec<PathBuf>,
     lib: RwLock<Library>,
     scan_lock: Mutex<()>,
     /// serialises every change to the trash (the PC and a phone may act at once)
@@ -95,7 +96,13 @@ fn rel_of(base: &Path, full: &Path) -> String {
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    let n = |p: &Path| p.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+    n(a) == n(b)
+}
+
+/// The trash of a library.
+fn trash_of(s: &Settings) -> Option<PathBuf> {
+    (!s.root.as_os_str().is_empty()).then(|| s.root.join(&s.trash_name))
 }
 
 impl Gallery {
@@ -105,7 +112,7 @@ impl Gallery {
         store: Arc<dyn SettingsStore>,
         thumbs: Arc<dyn Thumbnailer>,
         settings: Settings,
-        trash_dir: PathBuf,
+        legacy_trash: Vec<PathBuf>,
     ) -> Self {
         Gallery {
             fs,
@@ -113,7 +120,7 @@ impl Gallery {
             store,
             thumbs,
             settings: RwLock::new(Arc::new(settings)),
-            trash_dir,
+            legacy_trash,
             lib: RwLock::new(Library::default()),
             scan_lock: Mutex::new(()),
             trash_lock: Mutex::new(()),
@@ -125,8 +132,9 @@ impl Gallery {
         read(&self.settings).clone()
     }
 
-    pub fn trash_dir(&self) -> &Path {
-        &self.trash_dir
+    /// The current library's trash folder (none until a folder is chosen).
+    pub fn trash_dir(&self) -> Option<PathBuf> {
+        trash_of(&self.settings())
     }
 
     /// Has a library folder been chosen, and does it exist?
@@ -155,10 +163,10 @@ impl Gallery {
         let s = self.settings();
         let t0 = std::time::Instant::now();
         let mut lib = if self.has_library() {
-            self.migrate_old_trash(&s);
+            self.migrate_app_trash(&s);
             let mut entries = self.fs.list_media(&s.root)?;
-            // the app's own folders, if they happen to be inside the library
-            entries.retain(|e| !e.full.starts_with(&self.trash_dir) && !e.full.starts_with(&s.data_dir));
+            // the thumbnail cache, if it happens to be inside the library (the trash is left out by catalog::build)
+            entries.retain(|e| !e.full.starts_with(&s.data_dir));
             catalog::build(&s.root, entries, &s.trash_name, &*self.tz)
         } else {
             Library::default()
@@ -214,11 +222,11 @@ impl Gallery {
         text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
-    fn write_index(&self, entries: &[TrashEntry]) -> Result<(), String> {
-        self.fs.create_dir_all(&self.trash_dir)?;
+    fn write_index(&self, dir: &Path, entries: &[TrashEntry]) -> Result<(), String> {
+        self.fs.create_dir_all(dir)?;
         let json = serde_json::to_string_pretty(entries).map_err(|e| e.to_string())?;
-        self.fs.write_atomic(&self.trash_dir.join(INDEX), json.as_bytes())?;
-        self.fs.remove_file(&self.trash_dir.join(OLD_INDEX));
+        self.fs.write_atomic(&dir.join(INDEX), json.as_bytes())?;
+        self.fs.remove_file(&dir.join(OLD_INDEX));
         Ok(())
     }
 
@@ -251,15 +259,16 @@ impl Gallery {
     /// The trash as items (and drops from the index anything no longer in the folder or not valid).
     pub fn load_trash(&self) -> HashMap<String, Arc<Item>> {
         let _t = lock(&self.trash_lock);
-        let index = self.read_index(&self.trash_dir);
         let mut out = HashMap::new();
+        let Some(trash) = self.trash_dir().filter(|_| self.has_library()) else { return out };
+        let index = self.read_index(&trash);
         let mut keep = Vec::new();
         for e in &index {
             let (Some(rel), Some(_)) = (safe_relative(&e.trash_rel), safe_relative(&e.original_rel)) else {
                 eprintln!("[galeria] ignored a trash entry with an invalid path");
                 continue;
             };
-            let full = self.trash_dir.join(rel);
+            let full = trash.join(rel);
             let Some((size, mtime_ms)) = self.fs.file_info(&full) else { continue };
             let name = full.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let entry = FileEntry { full, rel: e.trash_rel.clone(), parts: vec![name], size, mtime_ms };
@@ -271,7 +280,7 @@ impl Gallery {
             keep.push(e.clone());
         }
         if keep.len() != index.len() {
-            let _ = self.write_index(&keep);
+            let _ = self.write_index(&trash, &keep);
         }
         out
     }
@@ -283,11 +292,11 @@ impl Gallery {
             let lib = read(&self.lib);
             ids.iter().filter_map(|id| lib.items.get(id).cloned()).collect()
         };
-        let library = self.settings().root.to_string_lossy().to_string();
         let mut out = TrashOutcome { moved: vec![], trash_ids: vec![], errors: vec![], trash_count: 0 };
+        let Some(trash) = self.trash_dir() else { return Ok(out) };
         {
             let _t = lock(&self.trash_lock);
-            let mut index = self.read_index(&self.trash_dir);
+            let mut index = self.read_index(&trash);
             let mut planned = HashSet::new();
             let mut plan = Vec::new();
             for it in items {
@@ -295,15 +304,15 @@ impl Gallery {
                     out.errors.push((it.id.clone(), "Ruta no válida".into()));
                     continue;
                 };
-                let dst = self.unique_path(&self.trash_dir.join(rel), &mut planned);
-                let trash_rel = rel_of(&self.trash_dir, &dst);
-                index.push(TrashEntry { trash_rel: trash_rel.clone(), original_rel: it.rel.clone(), deleted_at: now_ms(), library: Some(library.clone()) });
+                let dst = self.unique_path(&trash.join(rel), &mut planned);
+                let trash_rel = rel_of(&trash, &dst);
+                index.push(TrashEntry { trash_rel: trash_rel.clone(), original_rel: it.rel.clone(), deleted_at: now_ms(), library: None });
                 plan.push((it, dst, trash_rel));
             }
             if plan.is_empty() {
                 return Ok(out);
             }
-            self.write_index(&index)?;
+            self.write_index(&trash, &index)?;
             let mut failed = HashSet::new();
             for (it, dst, trash_rel) in plan {
                 match self.fs.move_file(&it.full, &dst) {
@@ -319,28 +328,29 @@ impl Gallery {
             }
             if !failed.is_empty() {
                 index.retain(|e| !failed.contains(&e.trash_rel));
-                self.write_index(&index)?;
+                self.write_index(&trash, &index)?;
             }
         }
-        let trash = self.load_trash();
+        let in_trash = self.load_trash();
         let mut lib = write(&self.lib);
         lib.remove(&out.moved);
-        lib.trash = trash;
+        lib.trash = in_trash;
         out.trash_count = lib.trash.len();
         Ok(out)
     }
 
-    /// Puts items from the trash back where they were, in the library they came from.
+    /// Puts items from the trash back where they were in the library.
     pub fn restore(&self, ids: &[String]) -> Result<RestoreOutcome, String> {
         let items: Vec<Arc<Item>> = {
             let lib = read(&self.lib);
             ids.iter().filter_map(|id| lib.trash.get(id).cloned()).collect()
         };
-        let current = self.settings().root.clone();
+        let root = self.settings().root.clone();
         let mut out = RestoreOutcome { restored: vec![], errors: vec![], trash_count: 0 };
+        let Some(trash) = self.trash_dir() else { return Ok(out) };
         {
             let _t = lock(&self.trash_lock);
-            let mut index = self.read_index(&self.trash_dir);
+            let mut index = self.read_index(&trash);
             let mut planned = HashSet::new();
             for it in items {
                 let Some(pos) = index.iter().position(|e| trash_id(&e.trash_rel) == it.id) else { continue };
@@ -349,85 +359,84 @@ impl Gallery {
                     out.errors.push((it.id.clone(), "Ruta no válida".into()));
                     continue;
                 };
-                let root = e.library.as_ref().map(PathBuf::from).unwrap_or_else(|| current.clone());
-                if root.as_os_str().is_empty() || !self.fs.is_dir(&root) {
-                    out.errors.push((it.id.clone(), format!("No se encuentra la carpeta {}", root.display())));
-                    continue;
-                }
                 let dst = self.unique_path(&root.join(orig), &mut planned);
                 match self.fs.move_file(&it.full, &dst) {
                     Ok(()) => {
                         index.remove(pos);
                         out.restored.push(it.id.clone());
-                        self.prune_empty(&self.trash_dir, it.full.parent(), false);
+                        self.prune_empty(&trash, it.full.parent(), false);
                     }
                     Err(e) => out.errors.push((it.id.clone(), e)),
                 }
             }
-            self.write_index(&index)?;
+            self.write_index(&trash, &index)?;
         }
         self.rescan(false)?;
         out.trash_count = read(&self.lib).trash.len();
         Ok(out)
     }
 
-    /// Versions before 1.2 kept the trash inside the library: its files move to the app's trash
-    /// (only if that folder has an index, so an ordinary folder with the same name is left alone).
-    fn migrate_old_trash(&self, s: &Settings) {
-        let old = s.root.join(&s.trash_name);
-        if same_dir(&old, &self.trash_dir) || !self.fs.is_dir(&old) {
-            return;
-        }
-        if !self.fs.exists(&old.join(INDEX)) && !self.fs.exists(&old.join(OLD_INDEX)) {
-            return;
-        }
-        let Ok(files) = self.fs.list_media(&old) else { return };
-        let old_index = self.read_index(&old);
-        let library = s.root.to_string_lossy().to_string();
-        let _t = lock(&self.trash_lock);
-        let mut index = self.read_index(&self.trash_dir);
-        let mut planned = HashSet::new();
-        let mut plan = Vec::new();
-        for f in files {
-            // the old layout mirrored the library, so a file with no record goes back to the same path
-            let rec = old_index.iter().find(|e| e.trash_rel == f.rel);
-            let original_rel = rec.map(|e| e.original_rel.clone()).unwrap_or_else(|| f.rel.clone());
-            let (Some(rel), Some(_)) = (safe_relative(&f.rel), safe_relative(&original_rel)) else { continue };
-            let dst = self.unique_path(&self.trash_dir.join(rel), &mut planned);
-            let trash_rel = rel_of(&self.trash_dir, &dst);
-            index.push(TrashEntry { trash_rel: trash_rel.clone(), original_rel, deleted_at: rec.map(|e| e.deleted_at).unwrap_or_else(now_ms), library: Some(library.clone()) });
-            plan.push((f, dst, trash_rel));
-        }
-        if self.write_index(&index).is_err() {
-            return;
-        }
-        let mut failed = HashSet::new();
-        let mut left = Vec::new();
-        for (f, dst, trash_rel) in plan {
-            if self.fs.move_file(&f.full, &dst).is_ok() {
-                self.prune_empty(&old, f.full.parent(), false);
-            } else {
-                failed.insert(trash_rel);
-                if let Some(e) = old_index.iter().find(|e| e.trash_rel == f.rel) {
-                    left.push(e.clone());
+    /// Version 1.2.0 kept one trash next to the app for every library. What came from the current
+    /// library moves into its own trash; entries of other libraries wait until that library is opened.
+    fn migrate_app_trash(&self, s: &Settings) {
+        let Some(trash) = trash_of(s) else { return };
+        for old in &self.legacy_trash {
+            if same_dir(old, &trash) || !self.fs.exists(&old.join(INDEX)) {
+                continue;
+            }
+            let _t = lock(&self.trash_lock);
+            let mut index = self.read_index(&trash);
+            let mut planned = HashSet::new();
+            let mut plan = Vec::new();
+            let mut left = Vec::new();
+            for e in self.read_index(old) {
+                let mine = e.library.as_deref().is_some_and(|l| same_dir(Path::new(l), &s.root));
+                let (Some(rel), Some(_)) = (safe_relative(&e.trash_rel), safe_relative(&e.original_rel)) else {
+                    left.push(e);
+                    continue;
+                };
+                let src = old.join(&rel);
+                if !self.fs.exists(&src) {
+                    continue; // nothing left to move: the record goes
+                }
+                if !mine {
+                    left.push(e);
+                    continue;
+                }
+                let dst = self.unique_path(&trash.join(&rel), &mut planned);
+                let trash_rel = rel_of(&trash, &dst);
+                index.push(TrashEntry { trash_rel: trash_rel.clone(), original_rel: e.original_rel.clone(), deleted_at: e.deleted_at, library: None });
+                plan.push((e, src, dst, trash_rel));
+            }
+            // the record is written in the new trash before any file moves
+            if !plan.is_empty() && self.write_index(&trash, &index).is_err() {
+                continue;
+            }
+            let (mut moved, mut failed) = (0, HashSet::new());
+            for (e, src, dst, trash_rel) in plan {
+                if self.fs.move_file(&src, &dst).is_ok() {
+                    moved += 1;
+                    self.prune_empty(old, src.parent(), false);
+                } else {
+                    failed.insert(trash_rel);
+                    left.push(e);
                 }
             }
+            if !failed.is_empty() {
+                index.retain(|e| !failed.contains(&e.trash_rel));
+                let _ = self.write_index(&trash, &index);
+            }
+            // the old index keeps only what stays there
+            if left.is_empty() {
+                self.fs.remove_file(&old.join(INDEX));
+                self.fs.remove_dir_if_empty(old);
+            } else if let Ok(json) = serde_json::to_string_pretty(&left) {
+                let _ = self.fs.write_atomic(&old.join(INDEX), json.as_bytes());
+            }
+            if moved > 0 {
+                eprintln!("[galeria] moved {moved} files from {} into {}", old.display(), trash.display());
+            }
         }
-        if !failed.is_empty() {
-            index.retain(|e| !failed.contains(&e.trash_rel));
-            let _ = self.write_index(&index);
-        }
-        // the old index keeps only what could not be moved
-        if left.is_empty() {
-            self.fs.remove_file(&old.join(INDEX));
-            self.fs.remove_file(&old.join(OLD_INDEX));
-            self.fs.remove_dir_if_empty(&old);
-        } else if let Ok(json) = serde_json::to_string_pretty(&left) {
-            let _ = self.fs.write_atomic(&old.join(INDEX), json.as_bytes());
-            self.fs.remove_file(&old.join(OLD_INDEX));
-        }
-        let moved = index.len();
-        eprintln!("[galeria] moved the old trash from {} ({} in the trash now, {} left behind)", old.display(), moved, failed.len());
     }
 
     // ------------------------------------------------------------------ moving between categories
